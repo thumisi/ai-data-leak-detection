@@ -1,0 +1,319 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Employee Protection Agent</title>
+
+    <link rel="stylesheet" href="css/style.css">
+</head>
+
+<body class="agent-page">
+
+    <!-- HEADER -->
+    <header class="agent-header">
+
+        <div class="brand">
+            <span class="brand-icon">🛡️</span>
+
+            <div>
+                <h2>Company Data Protection Agent</h2>
+                <small>Endpoint Security Software</small>
+            </div>
+        </div>
+
+        <button onclick="logout()">Logout</button>
+
+    </header>
+
+    <div class="agent-layout">
+
+        <!-- SIDEBAR -->
+        <aside class="agent-sidebar">
+
+            <button class="nav-item active"
+                    onclick="showSection('status', this)">
+                🛡️ Status
+            </button>
+
+            <button class="nav-item"
+                    onclick="showSection('activity', this)">
+                📋 Activity
+            </button>
+
+            <button class="nav-item"
+                    onclick="showSection('settings', this)">
+                ⚙️ Settings
+            </button>
+
+            <button class="nav-item"
+                    onclick="showSection('about', this)">
+                ℹ️ About
+            </button>
+
+        </aside>
+
+        <!-- MAIN CONTENT -->
+        <main class="agent-content">
+
+            <!-- STATUS SECTION -->
+            <section id="status" class="agent-section">
+
+                <div class="protection-banner">
+
+                    <div class="status-check">✓</div>
+
+                    <div>
+                        <h1>Protection Active</h1>
+                        <p>Your device is secured and monitored.</p>
+                    </div>
+
+                </div>
+
+                <!-- EMPLOYEE INFORMATION -->
+                <div class="info-card">
+
+                    <h3>Employee Information</h3>
+
+                    <div class="info-row">
+                        <span>Employee</span>
+                        <strong id="employeeName">EMP001</strong>
+                    </div>
+
+                    <div class="info-row">
+                        <span>Device</span>
+                        <strong id="deviceName">DESKTOP-01</strong>
+                    </div>
+
+                    <div class="info-row">
+                        <span>Connection</span>
+                        <strong class="green-text">
+                            ● Connected (Demo)
+                        </strong>
+                    </div>
+
+                    <div class="info-row">
+                        <span>Protection</span>
+                        <strong class="green-text">Active</strong>
+                    </div>
+
+                </div>
+
+                <!-- MONITORING STATUS -->
+                <h3 class="section-heading">
+                    Monitoring Status
+                </h3>
+
+                <div class="monitor-grid">
+
+                    <div class="monitor-card">
+                        <div class="monitor-icon">📁</div>
+                        <h3>File Activity</h3>
+                        <p class="green-text">ON (Demo)</p>
+                    </div>
+
+                    <div class="monitor-card">
+                        <div class="monitor-icon">💾</div>
+                        <h3>USB Monitoring</h3>
+                        <p class="green-text">ON (Demo)</p>
+                    </div>
+
+                    <div class="monitor-card">
+                        <div class="monitor-icon">🖥️</div>
+                        <h3>Application Activity</h3>
+                        <p class="green-text">ON (Demo)</p>
+                    </div>
+
+                    <div class="monitor-card">
+                        <div class="monitor-icon">🌐</div>
+                        <h3>Network Activity</h3>
+                        <p class="green-text">ON (Demo)</p>
+                    </div>
+
+                </div>
+
+                <!-- QUICK ACTIONS -->
+                <div class="info-card">
+
+                    <h3>Quick Actions</h3>
+
+                    <button class="primary-btn"
+                            onclick="openFileScan()">
+                        Scan a File
+                    </button>
+
+                    <button class="secondary-btn"
+                            onclick="showSection('activity')">
+                        View Recent Activity
+                    </button>
+
+                </div>
+
+            </section>
+
+            <!-- ACTIVITY SECTION -->
+            <section id="activity"
+                     class="agent-section"
+                     style="display:none">
+
+                <h1>Recent Activity</h1>
+
+                <p class="muted">
+                    Sample activity records for demonstration.
+                </p>
+
+                <div class="table-wrapper">
+
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Time</th>
+                                <th>Activity</th>
+                                <th>File</th>
+                                <th>Risk</th>
+                                <th>Action</th>
+                            </tr>
+                        </thead>
+
+                        <tbody>
+                            <tr>
+                                <td>10:41 AM</td>
+                                <td>File Created</td>
+                                <td>college_timetable.txt</td>
+                                <td>12/100</td>
+                                <td class="green-text">Allow</td>
+                            </tr>
+
+                            <tr>
+                                <td>10:32 AM</td>
+                                <td>File Modified</td>
+                                <td>project_report.docx</td>
+                                <td>20/100</td>
+                                <td class="green-text">Allow</td>
+                            </tr>
+
+                            <tr>
+                                <td>11:05 AM</td>
+                                <td>USB File Copy</td>
+                                <td>employee_data.txt</td>
+                                <td>84/100</td>
+                                <td class="red-text">Blocked (Demo)</td>
+                            </tr>
+                        </tbody>
+                    </table>
+
+                </div>
+
+                <button class="primary-btn"
+                        onclick="openFileScan()">
+                    Scan a File
+                </button>
+
+            </section>
+
+            <!-- SETTINGS SECTION -->
+            <section id="settings"
+                     class="agent-section"
+                     style="display:none">
+
+                <h1>Settings</h1>
+
+                <div class="info-card">
+
+                    <h3>Monitoring Preferences</h3>
+
+                    <p>File Activity Monitoring: Enabled (Demo)</p>
+                    <p>USB Monitoring: Enabled (Demo)</p>
+                    <p>Application Monitoring: Enabled (Demo)</p>
+                    <p>Network Monitoring: Enabled (Demo)</p>
+
+                </div>
+
+            </section>
+
+            <!-- ABOUT SECTION -->
+            <section id="about"
+                     class="agent-section"
+                     style="display:none">
+
+                <h1>About</h1>
+
+                <div class="info-card">
+
+                    <h3>AI-Based Data Leak Detection System</h3>
+
+                    <p>Version 1.0.0</p>
+
+                    <p>
+                        A software-based data protection system
+                        designed to identify sensitive information
+                        and suspicious employee activities.
+                    </p>
+
+                </div>
+
+            </section>
+
+        </main>
+
+    </div>
+
+    <!-- PAGE NAVIGATION JAVASCRIPT -->
+    <script>
+
+        function showSection(sectionId, clickedButton) {
+
+            // Hide all sections
+            const sections =
+                document.querySelectorAll(".agent-section");
+
+            sections.forEach(function(section) {
+                section.style.display = "none";
+            });
+
+            // Show selected section
+            const selectedSection =
+                document.getElementById(sectionId);
+
+            if (selectedSection) {
+                selectedSection.style.display = "block";
+            }
+
+            // Update sidebar active button
+            const navButtons =
+                document.querySelectorAll(".nav-item");
+
+            navButtons.forEach(function(button) {
+                button.classList.remove("active");
+            });
+
+            // Highlight selected sidebar button
+            if (clickedButton) {
+                clickedButton.classList.add("active");
+            } else {
+                navButtons.forEach(function(button) {
+                    if (button.getAttribute("onclick")
+                        .includes("'" + sectionId + "'")) {
+                        button.classList.add("active");
+                    }
+                });
+            }
+
+        }
+
+        // Open File Scan page
+        function openFileScan() {
+            window.location.href = "file-scan.html";
+        }
+
+        // Logout and return to login page
+        function logout() {
+            window.location.href = "login.html";
+        }
+
+    </script>
+
+</body>
+</html>
