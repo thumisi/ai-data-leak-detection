@@ -1,161 +1,98 @@
+"""Existing account backend, now connected to the frontend. Detection remains a demo."""
+from contextlib import asynccontextmanager
+from pathlib import Path
 
-from fastapi import FastAPI, Depends, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from database import engine, Base, SessionLocal
-import models
-import schemas
-import auth
+from .database import engine, Base, SessionLocal
+from . import auth, models, schemas
 
 
-# Create database tables
-Base.metadata.create_all(bind=engine)
+@asynccontextmanager
+async def lifespan(app):
+    Base.metadata.create_all(bind=engine)
+    yield
 
 
-# Create FastAPI application
-app = FastAPI(
-    title="AI-Based Data Leak Detection and Prevention System",
-    description="Backend API for employee authentication and data protection",
-    version="1.0.0"
-)
+app = FastAPI(title="AI-Based Data Leak Detection and Prevention System", description="Local account API. Scan, risk, transfer, and review screens use fictional browser demo data.", version="1.1.0", lifespan=lifespan)
+app.add_middleware(CORSMiddleware, allow_origins=["http://127.0.0.1:5500", "http://localhost:5500", "http://127.0.0.1:5501", "http://localhost:5501", "http://127.0.0.1:8765", "http://localhost:8765"], allow_credentials=False, allow_methods=["GET", "POST"], allow_headers=["Authorization", "Content-Type"])
+bearer = HTTPBearer(auto_error=False)
 
 
-# Allow frontend to connect during local development
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[
-        "http://127.0.0.1:5500",
-        "http://localhost:5500",
-        "http://127.0.0.1:5501",
-        "http://localhost:5501",
-    ],
-    allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-
-# Database connection
 def get_db():
-
     db = SessionLocal()
-
     try:
         yield db
-
     finally:
         db.close()
 
 
-# Home API
+def get_current_user(credentials: HTTPAuthorizationCredentials | None = Depends(bearer), db: Session = Depends(get_db)):
+    unauthorized = HTTPException(status_code=401, detail="Invalid or expired session. Sign in again.", headers={"WWW-Authenticate": "Bearer"})
+    if not credentials:
+        raise unauthorized
+    try:
+        payload = auth.decode_access_token(credentials.credentials)
+    except ValueError:
+        raise unauthorized
+    user = db.get(models.User, int(payload["sub"]))
+    if user is None or user.role not in ("employee", "admin"):
+        raise unauthorized
+    return user
+
+
 @app.get("/")
 def home():
-
-    return {
-        "message": "AI Data Leak Detection Backend is running"
-    }
+    return {"message": "Local account backend is running", "frontend": "/frontend/login.html", "scope": "Detection, transfers, and reviews are browser demonstrations."}
 
 
-# Health check
+@app.get("/app", include_in_schema=False)
+def open_app():
+    return RedirectResponse("/frontend/login.html")
+
+
 @app.get("/health")
 def health_check():
-
-    return {
-        "status": "healthy"
-    }
+    return {"status": "healthy"}
 
 
-# User registration
-@app.post("/api/register")
-def register_user(
-    user: schemas.UserRegister,
-    db: Session = Depends(get_db)
-):
-
-    # Check username
-    existing_username = db.query(models.User).filter(
-        models.User.username == user.username
-    ).first()
-
-    if existing_username:
-
-        raise HTTPException(
-            status_code=400,
-            detail="Username already exists"
-        )
-
-    # Check email
-    existing_email = db.query(models.User).filter(
-        models.User.email == user.email
-    ).first()
-
-    if existing_email:
-
-        raise HTTPException(
-            status_code=400,
-            detail="Email already registered"
-        )
-
-    # Hash password
-    hashed_password = auth.hash_password(
-        user.password
-    )
-
-    # Create user
-    new_user = models.User(
-        username=user.username,
-        email=user.email,
-        password=hashed_password,
-        role="employee"
-    )
-
-    db.add(new_user)
-    db.commit()
-    db.refresh(new_user)
-
-    return {
-        "message": "Registration successful",
-        "username": new_user.username,
-        "role": new_user.role
-    }
+@app.post("/api/register", response_model=schemas.UserResponse, status_code=201)
+def register_user(user: schemas.UserRegister, db: Session = Depends(get_db)):
+    email = str(user.email).lower()
+    if db.query(models.User).filter(models.User.username == user.username).first():
+        raise HTTPException(status_code=400, detail="Username already exists")
+    if db.query(models.User).filter(models.User.email == email).first():
+        raise HTTPException(status_code=400, detail="Email already registered")
+    account = models.User(username=user.username, email=email, password=auth.hash_password(user.password), role="employee")
+    db.add(account)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Account already exists")
+    db.refresh(account)
+    return account
 
 
-# User login
 @app.post("/api/login")
-def login_user(
-    user: schemas.UserLogin,
-    db: Session = Depends(get_db)
-):
+def login_user(user: schemas.UserLogin, db: Session = Depends(get_db)):
+    account = db.query(models.User).filter(models.User.username == user.username).first()
+    if account is None or not auth.verify_password(user.password, account.password):
+        raise HTTPException(status_code=401, detail="Invalid username or password")
+    token = auth.create_access_token({"sub": str(account.id), "role": account.role})
+    return {"message": "Login successful", "access_token": token, "token_type": "bearer", "username": account.username, "role": account.role}
 
-    # Find user
-    existing_user = db.query(models.User).filter(
-        models.User.username == user.username
-    ).first()
 
-    # Verify login
-    if not existing_user or not auth.verify_password(
-        user.password,
-        existing_user.password
-    ):
+@app.get("/api/me", response_model=schemas.UserResponse)
+def current_user(user: models.User = Depends(get_current_user)):
+    # Identity and role come from the database, never from frontend-controlled fields.
+    return user
 
-        raise HTTPException(
-            status_code=401,
-            detail="Invalid username or password"
-        )
 
-    # Create access token
-    access_token = auth.create_access_token(
-        {
-            "sub": str(existing_user.id),
-            "role": existing_user.role
-        }
-    )
-
-    return {
-        "message": "Login successful",
-        "access_token": access_token,
-        "token_type": "bearer",
-        "username": existing_user.username,
-        "role": existing_user.role
-    }
+app.mount("/frontend", StaticFiles(directory=Path(__file__).resolve().parent.parent / "frontend", html=True), name="frontend")

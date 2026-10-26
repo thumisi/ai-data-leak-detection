@@ -1,0 +1,783 @@
+/* Shared layer over the team's existing page styles. */
+.team-app {
+  margin: 0;
+  min-height: 100vh;
+  color: #172033;
+  font:
+    14px/1.6 Arial,
+    sans-serif;
+  background: #f1f5f9;
+}
+.team-app * {
+  box-sizing: border-box;
+}
+.team-app h1 {
+  font-size: 29px;
+  line-height: 1.25;
+  letter-spacing: -0.6px;
+  margin: 0 0 9px;
+  color: #10264a;
+}
+.team-app h2 {
+  font-size: 20px;
+  margin: 0 0 15px;
+}
+.team-app h3 {
+  font-size: 16px;
+  margin: 0 0 12px;
+}
+.team-app p {
+  margin: 0 0 12px;
+}
+.team-app small,
+.help {
+  font-size: 12px;
+  color: #64748b;
+}
+.team-app a {
+  color: #0755b5;
+}
+.team-app button,
+.team-app input,
+.team-app select,
+.team-app textarea {
+  font: inherit;
+}
+.team-app button {
+  cursor: pointer;
+}
+.team-app button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.team-app :focus-visible {
+  outline: 3px solid #12a9da;
+  outline-offset: 3px;
+}
+.phase-label {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  min-height: 32px;
+  padding: 6px;
+  text-align: center;
+  background: #dff5ff;
+  color: #164562;
+  font-size: 11px;
+  font-weight: bold;
+  letter-spacing: 0.5px;
+}
+.skip-link {
+  position: fixed;
+  top: -80px;
+  left: 10px;
+  background: white;
+  padding: 10px;
+  z-index: 100;
+}
+.skip-link:focus {
+  top: 4px;
+}
+.team-app .agent-header {
+  background: #0b1d3a;
+  color: white;
+  padding: 18px 28px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 15px;
+}
+.team-app .agent-header h2 {
+  color: white;
+  font-size: 20px;
+  margin: 0;
+}
+.team-app .brand {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+}
+.team-app .brand small {
+  color: #b7c7df;
+}
+.team-app .agent-layout {
+  display: flex;
+  min-height: calc(100vh - 110px);
+}
+.team-app .agent-sidebar {
+  background: #102747;
+  width: 220px;
+  flex: none;
+  padding: 22px 12px;
+}
+.team-app .nav-item {
+  display: block;
+  width: 100%;
+  padding: 13px 15px;
+  margin: 0 0 7px;
+  color: white;
+  background: none;
+  border: 0;
+  border-radius: 7px;
+  text-decoration: none;
+  font-size: 14px;
+  text-align: left;
+  white-space: normal;
+}
+.team-app .nav-item.active,
+.team-app .nav-item:hover {
+  background: #1764bd;
+}
+.team-app .agent-content {
+  padding: 30px;
+  flex: 1;
+  min-width: 0;
+  max-width: 1600px;
+}
+.team-app .agent-content > p.subtitle {
+  color: #64748b;
+  margin-bottom: 25px;
+}
+.team-app .info-card,
+.team-app .dashboard-panel,
+.team-app .risk-main-card,
+.team-app .result-section {
+  background: white;
+  border: 1px solid #e2e8f0;
+  padding: 24px;
+  border-radius: 12px;
+  margin: 0 0 24px;
+  box-shadow: 0 3px 12px #00000005;
+  min-width: 0;
+}
+.panel-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 15px;
+  align-items: center;
+  margin-bottom: 15px;
+}
+.panel-head h2 {
+  margin: 0;
+}
+.team-app .primary-btn,
+.team-app .secondary-btn,
+.team-app .danger-btn,
+.team-app .logout-btn,
+.team-app .success-btn {
+  display: inline-block;
+  padding: 10px 17px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  font-weight: 600;
+  font-size: 13px;
+  text-decoration: none;
+  margin: 0;
+  white-space: normal;
+}
+.team-app .primary-btn {
+  background: #0755b5;
+  color: white;
+}
+.team-app .secondary-btn {
+  background: #eaf0f8;
+  color: #233d61;
+}
+.team-app .danger-btn,
+.team-app .logout-btn {
+  background: #fff0f1;
+  border-color: #f3ccd2;
+  color: #a42239;
+}
+.team-app .success-btn {
+  background: #15803d;
+  color: white;
+}
+.actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.team-app .dashboard-cards,
+.team-app .stats-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 24px;
+}
+.team-app .stat-card {
+  background: white;
+  border: 1px solid #dbe5f1;
+  border-top: 3px solid #1764bd;
+  border-radius: 10px;
+  padding: 20px;
+  min-width: 0;
+}
+.team-app .stat-card h3 {
+  font-size: 13px;
+  color: #53657b;
+  margin: 0;
+}
+.team-app .stat-number {
+  font-size: 31px;
+  font-weight: 700;
+  color: #10264a;
+  margin: 8px 0;
+}
+.team-app .stat-card.allow {
+  border-top-color: #16a34a;
+}
+.team-app .stat-card.warn {
+  border-top-color: #d97706;
+}
+.team-app .stat-card.block {
+  border-top-color: #dc2626;
+}
+.team-app table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  min-width: 630px;
+}
+.team-app th,
+.team-app td {
+  padding: 13px 12px;
+  border-bottom: 1px solid #e2e8f0;
+  font-size: 12px;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+  max-width: 280px;
+}
+.team-app th {
+  background: #f4f7fc;
+  color: #53657b;
+  font-size: 11px;
+}
+.team-app td small {
+  display: block;
+}
+.team-app .table-wrapper {
+  overflow: auto;
+  margin: 0;
+  border-radius: 8px;
+}
+.team-app .badge {
+  display: inline-block;
+  border-radius: 5px;
+  padding: 4px 8px;
+  font-size: 11px;
+  font-weight: bold;
+  white-space: nowrap;
+  background: #edf1f8;
+  color: #3d526c;
+}
+.badge.low,
+.badge.allow {
+  background: #e6f7ee;
+  color: #126c40;
+}
+.badge.medium,
+.badge.warn {
+  background: #fff3d7;
+  color: #855600;
+}
+.badge.high,
+.badge.block {
+  background: #ffecef;
+  color: #a42239;
+}
+.badge.critical {
+  background: #f3e7f5;
+  color: #762580;
+}
+.team-app .demo-notice {
+  padding: 13px 16px;
+  border: 1px solid #c9def9;
+  border-radius: 8px;
+  background: #eef6ff;
+  color: #324e70;
+  font-size: 13px;
+  margin: 16px 0;
+}
+.team-app .demo-notice.warning {
+  background: #fff6df;
+  border-color: #f0d294;
+  color: #805b17;
+}
+.team-app .demo-notice.error {
+  background: #fff0f1;
+  border-color: #f1bdc5;
+  color: #a42239;
+}
+.team-app .empty {
+  padding: 30px 12px;
+  text-align: center;
+  color: #64748b;
+}
+.team-app .page-title-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 20px;
+  align-items: flex-start;
+  margin-bottom: 24px;
+}
+.team-app .page-title-row p {
+  margin: 0;
+  color: #64748b;
+  max-width: 700px;
+}
+.team-app .field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 0 0 18px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.team-app input,
+.team-app select,
+.team-app textarea {
+  display: block;
+  width: 100%;
+  padding: 11px 12px;
+  min-height: 43px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  background: white;
+  color: #172033;
+  max-width: 100%;
+  margin: 0;
+}
+.team-app textarea {
+  min-height: 95px;
+  resize: vertical;
+}
+.team-app .form-row {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.team-app .form-row > .field {
+  flex: 1;
+  min-width: 160px;
+}
+.team-app .filters {
+  display: flex;
+  gap: 12px;
+  align-items: end;
+  flex-wrap: wrap;
+  margin: 0 0 12px;
+}
+.team-app .filters .field {
+  flex: 1;
+  min-width: 130px;
+  margin-bottom: 0;
+}
+.team-app .filters .field:first-child {
+  flex: 2;
+}
+.team-app .two-column {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 24px;
+}
+.team-app .upload-box {
+  border: 2px dashed #9bb8dc;
+  border-radius: 12px;
+  padding: 28px 20px;
+  text-align: center;
+  background: #f8fbff;
+  margin-bottom: 20px;
+}
+.team-app .upload-box.drag {
+  background: #e4f2ff;
+  border-color: #0755b5;
+}
+.team-app .upload-box input {
+  margin: 15px auto;
+  max-width: 350px;
+  font-size: 12px;
+  border: 0;
+  background: transparent;
+}
+.team-app .upload-icon {
+  font-size: 36px;
+  margin-bottom: 10px;
+}
+.selection {
+  overflow-wrap: anywhere;
+  color: #2454a1;
+  font-size: 13px;
+}
+.detail-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 15px;
+  margin: 16px 0;
+}
+.detail-grid dt {
+  font-size: 11px;
+  color: #64748b;
+}
+.detail-grid dd {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.mono {
+  font-family: Consolas, monospace;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.team-app .score-number {
+  font-size: 46px;
+  line-height: 1.3;
+  color: #10264a;
+  font-weight: bold;
+  margin-top: 12px;
+}
+.team-app .risk-score-circle {
+  margin: 20px auto;
+  border-width: 12px;
+}
+.team-app .risk-summary {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 25px;
+  align-items: center;
+}
+.team-app .risk-status {
+  font-weight: bold;
+}
+.risk-rows {
+  display: grid;
+  gap: 16px;
+}
+.risk-row {
+  display: grid;
+  grid-template-columns: 70px 1fr 30px;
+  gap: 12px;
+  align-items: center;
+  font-size: 12px;
+}
+.risk-track {
+  height: 12px;
+  background: #edf1f8;
+  border-radius: 6px;
+  overflow: hidden;
+}
+.risk-fill {
+  height: 100%;
+  background: #16a34a;
+}
+.risk-fill.medium {
+  background: #d97706;
+}
+.risk-fill.high {
+  background: #e66572;
+}
+.risk-fill.critical {
+  background: #853f8c;
+}
+.team-app .progress-track {
+  height: 10px;
+  margin-top: 12px;
+  background: #e2e8f0;
+  border-radius: 6px;
+  overflow: hidden;
+}
+.team-app .progress-fill {
+  height: 100%;
+  background: #1764bd;
+}
+.team-app .risk-breakdown {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 15px;
+}
+.team-app .breakdown-card {
+  background: #f8fafc;
+  padding: 18px;
+  border: 1px solid #e2e8f0;
+  border-radius: 9px;
+}
+.team-app .breakdown-value {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+}
+.notification-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.notification-list li {
+  padding: 12px 0;
+  border-bottom: 1px solid #e2e8f0;
+}
+.notification-list p {
+  margin: 0;
+  font-size: 13px;
+}
+.notification-list small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.team-app footer {
+  margin-top: 26px;
+  padding-top: 16px;
+  border-top: 1px solid #dbe5f1;
+  font-size: 11px;
+  color: #64748b;
+}
+.team-app dialog {
+  border: 1px solid #cbd5e1;
+  border-radius: 13px;
+  padding: 25px;
+  max-width: 620px;
+  width: calc(100% - 32px);
+  max-height: 90vh;
+  overflow: auto;
+  color: #172033;
+  margin: auto;
+  box-shadow: 0 20px 70px #001b3b33;
+}
+.team-app dialog::backdrop {
+  background: #06163899;
+}
+.team-app dialog .actions {
+  justify-content: flex-end;
+  margin-top: 20px;
+}
+.team-app #toast {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #0b1d3a;
+  color: white;
+  padding: 12px 18px;
+  border-radius: 9px;
+  z-index: 60;
+  max-width: calc(100vw - 30px);
+  width: max-content;
+  font-size: 13px;
+}
+.team-app #toast:empty {
+  display: none;
+}
+.team-app.login-page {
+  display: block;
+  background: linear-gradient(135deg, #061638, #0755b5, #07142e);
+  color: #172033;
+}
+.team-app .entry-wrap {
+  min-height: calc(100vh - 32px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 30px 18px;
+}
+.team-app .login-card {
+  width: 500px;
+  max-width: 100%;
+  padding: 32px;
+  text-align: left;
+}
+.team-app .login-card h1 {
+  font-size: 26px;
+}
+.team-app .login-card p {
+  margin-bottom: 15px;
+}
+.team-app .login-card .shield {
+  text-align: center;
+  font-size: 42px;
+}
+.team-app .login-card .primary-btn,
+.team-app .login-card .secondary-btn {
+  width: 100%;
+  margin: 0;
+  padding: 13px;
+  font-size: 14px;
+}
+.team-app .login-card details {
+  border-top: 1px solid #e2e8f0;
+  margin-top: 23px;
+  padding-top: 16px;
+}
+.team-app .login-card summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 13px;
+}
+.team-app .login-card label {
+  margin: 0;
+}
+.team-app .login-card form {
+  margin-top: 18px;
+}
+.team-app .login-card button {
+  margin: 0;
+}
+.team-app .login-card .danger-btn {
+  width: auto;
+  background: #fff0f1;
+  color: #a42239;
+  font-size: 12px;
+  padding: 8px 12px;
+}
+.team-app .login-card .field {
+  margin-bottom: 15px;
+}
+.scope-badge {
+  font-size: 11px;
+  background: #eaf0f8;
+  padding: 5px 9px;
+  border-radius: 5px;
+}
+.operation-progress {
+  height: 6px;
+  background: #e2e8f0;
+  border-radius: 6px;
+  overflow: hidden;
+  margin: 14px 0;
+}
+.operation-progress:after {
+  content: "";
+  display: block;
+  width: 40%;
+  height: 100%;
+  background: #1764bd;
+  animation: working 0.7s infinite alternate;
+}
+@keyframes working {
+  to {
+    transform: translateX(150%);
+  }
+}
+.review-note {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.team-app [hidden] {
+  display: none !important;
+}
+@media (max-width: 1100px) {
+  .team-app .two-column {
+    grid-template-columns: 1fr;
+  }
+  .team-app .agent-sidebar {
+    width: 190px;
+  }
+  .team-app .agent-content {
+    padding: 24px;
+  }
+  .team-app .stats-grid,
+  .team-app .dashboard-cards {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+@media (max-width: 650px) {
+  .team-app .agent-header {
+    padding: 14px 16px;
+    align-items: flex-start;
+  }
+  .team-app .agent-header h2 {
+    font-size: 16px;
+  }
+  .team-app .brand-icon {
+    font-size: 27px;
+  }
+  .team-app .brand {
+    gap: 9px;
+  }
+  .team-app .agent-header .logout-btn {
+    padding: 8px 12px;
+    flex: none;
+  }
+  .team-app .agent-layout {
+    flex-direction: column;
+  }
+  .team-app .agent-sidebar {
+    width: auto;
+    display: flex;
+    overflow-x: auto;
+    gap: 8px;
+    padding: 10px;
+  }
+  .team-app .nav-item {
+    width: auto;
+    min-width: 110px;
+    flex: none;
+    margin: 0;
+    font-size: 12px;
+    text-align: center;
+    padding: 11px;
+  }
+  .team-app .agent-content {
+    padding: 22px 16px;
+  }
+  .team-app .page-title-row {
+    flex-direction: column;
+    gap: 12px;
+  }
+  .team-app .page-title-row h1 {
+    font-size: 25px;
+  }
+  .team-app .info-card,
+  .team-app .dashboard-panel,
+  .team-app .risk-main-card,
+  .team-app .result-section {
+    padding: 18px;
+  }
+  .team-app .stats-grid,
+  .team-app .dashboard-cards {
+    gap: 12px;
+  }
+  .team-app .stat-card {
+    padding: 15px;
+  }
+  .team-app .risk-summary,
+  .team-app .risk-breakdown,
+  .team-app .detail-grid {
+    grid-template-columns: 1fr;
+  }
+  .team-app .filters .field:first-child {
+    flex-basis: 100%;
+  }
+  .team-app .login-card {
+    padding: 25px;
+  }
+  .team-app .panel-head {
+    align-items: flex-start;
+  }
+  .team-app .result-section table {
+    min-width: 600px;
+  }
+  .team-app h2 {
+    font-size: 18px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *:before,
+  *:after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Keep action labels intact inside narrow table columns. */
+.team-app td .secondary-btn {
+  white-space: nowrap;
+  overflow-wrap: normal;
+  padding: 8px 12px;
+}
+@media (min-width: 1101px) {
+  .team-app .two-column {
+    grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr);
+  }
+}

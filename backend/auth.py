@@ -1,59 +1,41 @@
-
+"""Authentication helpers for local development; no credentials are hard-coded."""
 from datetime import datetime, timedelta, timezone
+import os
+import secrets
 
-from jose import jwt
+from jose import JWTError, jwt
 from passlib.context import CryptContext
 
-
-# JWT security settings
-SECRET_KEY = "change-this-development-secret"
+SECRET_KEY = os.getenv("DLP_SECRET_KEY") or secrets.token_urlsafe(48)
+if len(SECRET_KEY) < 32:
+    raise RuntimeError("DLP_SECRET_KEY must be at least 32 characters.")
 ALGORITHM = "HS256"
-
 ACCESS_TOKEN_EXPIRE_MINUTES = 30
+pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 
-# Password hashing configuration
-pwd_context = CryptContext(
-    schemes=["bcrypt"],
-    deprecated="auto"
-)
-
-
-# Hash password during registration
 def hash_password(password: str) -> str:
-
     return pwd_context.hash(password)
 
 
-# Verify password during login
-def verify_password(
-    plain_password: str,
-    hashed_password: str
-) -> bool:
-
-    return pwd_context.verify(
-        plain_password,
-        hashed_password
-    )
+def verify_password(plain_password: str, hashed_password: str) -> bool:
+    try:
+        return pwd_context.verify(plain_password, hashed_password)
+    except (ValueError, TypeError):
+        return False
 
 
-# Create JWT access token
 def create_access_token(data: dict) -> str:
+    payload = data.copy()
+    payload["exp"] = datetime.now(timezone.utc) + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+    return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
 
-    to_encode = data.copy()
 
-    expire = datetime.now(timezone.utc) + timedelta(
-        minutes=ACCESS_TOKEN_EXPIRE_MINUTES
-    )
-
-    to_encode.update({
-        "exp": expire
-    })
-
-    token = jwt.encode(
-        to_encode,
-        SECRET_KEY,
-        algorithm=ALGORITHM
-    )
-
-    return token
+def decode_access_token(token: str) -> dict:
+    try:
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM], options={"require_exp": True, "require_sub": True})
+        if not isinstance(payload.get("sub"), str) or not payload["sub"].isdigit():
+            raise ValueError("Invalid subject")
+        return payload
+    except (JWTError, ValueError, TypeError) as exc:
+        raise ValueError("Invalid or expired access token") from exc

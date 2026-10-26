@@ -6,56 +6,20 @@
     <meta name="viewport"
           content="width=device-width, initial-scale=1.0">
 
-    <title>Employee Login | Data Protection</title>
+    <title>Project entry | Data Leak Detection</title>
 
     <link rel="stylesheet" href="css/style.css">
+
+<link rel="stylesheet" href="css/workflow.css">
+<script defer src="css/js/demo-state.js"></script>
+<script defer src="css/js/app.js"></script>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
 </head>
-
-<body class="login-page">
-
-    <div class="login-card">
-
-        <div class="shield">🛡️</div>
-
-        <h1>Company Data Protection</h1>
-
-        <p>Secure Employee Login</p>
-
-        <form id="loginForm">
-
-            <label>Employee ID</label>
-
-            <input
-                type="text"
-                id="employeeId"
-                placeholder="Enter employee ID"
-                required
-            >
-
-            <label>Password</label>
-
-            <input
-                type="password"
-                id="password"
-                placeholder="Enter password"
-                required
-            >
-
-            <button type="submit">
-                Login to PC
-            </button>
-
-        </form>
-
-        <p id="loginMessage"></p>
-
-        <div class="login-footer">
-            Company Data Leak Prevention System
-        </div>
-
-    </div>
-
-    <script src="css/js/app.js"></script>
-
-</body>
-</html>
+<body class="team-app login-page" data-page="login">
+<a class="skip-link" href="#content">Skip to content</a>
+<div class="phase-label">Phase I Prototype — Demo Data</div>
+<div id="app"><main id="content"><p class="empty">Loading project workspace…</p></main></div>
+<noscript>This prototype needs JavaScript enabled.</noscript>
+<div id="toast" role="status" aria-live="polite"></div>
+<dialog id="workflow-dialog" aria-labelledby="dialog-title"></dialog>
+</body></html>
