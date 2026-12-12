@@ -1,0 +1,4 @@
+Internal support handover
+Username: stock_user
+Password is OakCabinet-72!
+Access should expire tomorrow.

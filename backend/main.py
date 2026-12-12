@@ -1,161 +1,422 @@
+"""Account and file scan API for the data leak detection project."""
+from contextlib import asynccontextmanager
+from datetime import timedelta, timezone
+from pathlib import Path
 
-from fastapi import FastAPI, Depends, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
+from sqlalchemy import func, inspect
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
-from database import engine, Base, SessionLocal
-import models
-import schemas
-import auth
+from .database import engine, Base, SessionLocal
+from . import auth, models, risk, scanner, schemas, supabase_backend
 
 
-# Create database tables
-Base.metadata.create_all(bind=engine)
+USE_SUPABASE = supabase_backend.configured()
+ACTIVITY_SCAN_THRESHOLD = 10
+ACTIVITY_WINDOW = timedelta(minutes=5)
+HISTORY_PAGE_SIZE = 20
 
 
-# Create FastAPI application
-app = FastAPI(
-    title="AI-Based Data Leak Detection and Prevention System",
-    description="Backend API for employee authentication and data protection",
-    version="1.0.0"
-)
+@asynccontextmanager
+async def lifespan(app):
+    if not USE_SUPABASE:
+        with engine.begin() as connection:
+            if connection.dialect.name == "sqlite":
+                connection.exec_driver_sql("BEGIN IMMEDIATE")
+            Base.metadata.create_all(bind=connection)
+            columns = {column["name"] for column in inspect(connection).get_columns("scan_results")}
+            if "assessment" not in columns:
+                connection.exec_driver_sql("ALTER TABLE scan_results ADD COLUMN assessment JSON")
+    yield
 
 
-# Allow frontend to connect during local development
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[
-        "http://127.0.0.1:5500",
-        "http://localhost:5500",
-        "http://127.0.0.1:5501",
-        "http://localhost:5501",
-    ],
-    allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+app = FastAPI(title="AI-Based Data Leak Detection and Prevention System", description="Account sign-in and authenticated document scanning.", version="1.1.0", lifespan=lifespan)
+app.add_middleware(CORSMiddleware, allow_origins=["http://127.0.0.1:5500", "http://localhost:5500", "http://127.0.0.1:5501", "http://localhost:5501", "http://127.0.0.1:8765", "http://localhost:8765"], allow_credentials=False, allow_methods=["GET", "POST"], allow_headers=["Authorization", "Content-Type"])
+bearer = HTTPBearer(auto_error=False)
 
 
-# Database connection
 def get_db():
-
+    if USE_SUPABASE:
+        yield None
+        return
     db = SessionLocal()
-
     try:
         yield db
-
     finally:
         db.close()
 
 
-# Home API
+def get_current_user(credentials: HTTPAuthorizationCredentials | None = Depends(bearer), db: Session = Depends(get_db)):
+    unauthorized = HTTPException(status_code=401, detail="Invalid or expired session. Sign in again.", headers={"WWW-Authenticate": "Bearer"})
+    if not credentials:
+        raise unauthorized
+    if USE_SUPABASE:
+        return supabase_backend.identity(credentials.credentials)
+    try:
+        payload = auth.decode_access_token(credentials.credentials)
+    except ValueError:
+        raise unauthorized
+    user = db.get(models.User, int(payload["sub"]))
+    if user is None or user.role not in ("employee", "admin"):
+        raise unauthorized
+    return user
+
+
 @app.get("/")
 def home():
-
-    return {
-        "message": "AI Data Leak Detection Backend is running"
-    }
+    return {"message": "The account and file scan API is running", "frontend": "/frontend/login.html"}
 
 
-# Health check
+@app.get("/app", include_in_schema=False)
+def open_app():
+    return RedirectResponse("/frontend/login.html")
+
+
+@app.get("/frontend/employee.html", include_in_schema=False)
+@app.get("/frontend/dashboard.html", include_in_schema=False)
+def redirect_to_overview():
+    return RedirectResponse("/frontend/overview.html")
+
+
+@app.get("/frontend/blocked.html", include_in_schema=False)
+def redirect_old_workspace():
+    return RedirectResponse("/frontend/transfer.html")
+
+
 @app.get("/health")
 def health_check():
-
-    return {
-        "status": "healthy"
-    }
+    return {"status": "healthy"}
 
 
-# User registration
-@app.post("/api/register")
-def register_user(
-    user: schemas.UserRegister,
-    db: Session = Depends(get_db)
-):
-
-    # Check username
-    existing_username = db.query(models.User).filter(
-        models.User.username == user.username
-    ).first()
-
-    if existing_username:
-
-        raise HTTPException(
-            status_code=400,
-            detail="Username already exists"
-        )
-
-    # Check email
-    existing_email = db.query(models.User).filter(
-        models.User.email == user.email
-    ).first()
-
-    if existing_email:
-
-        raise HTTPException(
-            status_code=400,
-            detail="Email already registered"
-        )
-
-    # Hash password
-    hashed_password = auth.hash_password(
-        user.password
-    )
-
-    # Create user
-    new_user = models.User(
-        username=user.username,
-        email=user.email,
-        password=hashed_password,
-        role="employee"
-    )
-
-    db.add(new_user)
-    db.commit()
-    db.refresh(new_user)
-
-    return {
-        "message": "Registration successful",
-        "username": new_user.username,
-        "role": new_user.role
-    }
+@app.get("/api/config")
+def config():
+    return {"auth_provider": "supabase" if USE_SUPABASE else "local"}
 
 
-# User login
+@app.post("/api/auth/signup", status_code=201)
+def cloud_signup(user: schemas.CloudRegistration):
+    if not USE_SUPABASE:
+        raise HTTPException(404, "Supabase is not configured.")
+    supabase_backend.request("/auth/v1/signup", data={
+        "email": str(user.email), "password": user.password,
+        "data": {"display_name": user.username},
+    })
+    return {"message": "Check your inbox if confirmation is required, then sign in."}
+
+
+@app.post("/api/auth/signin")
+def cloud_signin(user: schemas.CloudLogin):
+    if not USE_SUPABASE:
+        raise HTTPException(404, "Supabase is not configured.")
+    session = supabase_backend.request("/auth/v1/token?grant_type=password", data={
+        "email": str(user.email), "password": user.password,
+    })
+    return {"access_token": session["access_token"], "token_type": "bearer"}
+
+
+@app.post("/api/register", response_model=schemas.UserResponse, status_code=201)
+def register_user(user: schemas.UserRegister, db: Session = Depends(get_db)):
+    if USE_SUPABASE:
+        raise HTTPException(404, "Use Supabase account registration.")
+    email = str(user.email).lower()
+    if db.query(models.User).filter(models.User.username == user.username).first():
+        raise HTTPException(status_code=400, detail="Username already exists")
+    if db.query(models.User).filter(models.User.email == email).first():
+        raise HTTPException(status_code=400, detail="Email already registered")
+    account = models.User(username=user.username, email=email, password=auth.hash_password(user.password), role="employee")
+    db.add(account)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Account already exists")
+    db.refresh(account)
+    return account
+
+
 @app.post("/api/login")
-def login_user(
-    user: schemas.UserLogin,
-    db: Session = Depends(get_db)
+def login_user(user: schemas.UserLogin, db: Session = Depends(get_db)):
+    if USE_SUPABASE:
+        raise HTTPException(404, "Sign in with your email.")
+    account = db.query(models.User).filter(models.User.username == user.username).first()
+    if account is None or not auth.verify_password(user.password, account.password):
+        raise HTTPException(status_code=401, detail="Invalid username or password")
+    token = auth.create_access_token({"sub": str(account.id), "role": account.role})
+    return {"message": "Login successful", "access_token": token, "token_type": "bearer", "username": account.username, "role": account.role}
+
+
+@app.get("/api/me", response_model=schemas.UserResponse)
+def current_user(user: models.User = Depends(get_current_user)):
+    # Identity and role come from the database, never from frontend-controlled fields.
+    return user
+
+
+@app.post(
+    "/api/scans",
+    response_model=schemas.ScanResponse,
+    status_code=201,
+    openapi_extra={"requestBody": {"required": True, "content": {
+        "text/plain": {"schema": {"type": "string"}},
+        "application/octet-stream": {"schema": {"type": "string", "format": "binary"}}
+    }}},
+)
+async def scan_file(
+    request: Request,
+    filename: str,
+    user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
-
-    # Find user
-    existing_user = db.query(models.User).filter(
-        models.User.username == user.username
-    ).first()
-
-    # Verify login
-    if not existing_user or not auth.verify_password(
-        user.password,
-        existing_user.password
+    if (
+        not filename or len(filename) > 200
+        or any(c in "/\\:" or not c.isprintable() for c in filename)
     ):
-
-        raise HTTPException(
-            status_code=401,
-            detail="Invalid username or password"
+        raise HTTPException(422, "Provide a valid filename.")
+    extension = Path(filename).suffix.lower()
+    if extension not in scanner.MEDIA_TYPES:
+        raise HTTPException(415, f"Choose one of these formats: {scanner.SUPPORTED_FORMATS}.")
+    media_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if media_type != "application/octet-stream" and media_type not in scanner.MEDIA_TYPES[extension]:
+        raise HTTPException(415, "Send the file contents with a supported content type.")
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > scanner.MAX_BYTES:
+            raise HTTPException(413, "Files must be at most 1 MiB.")
+        data.extend(chunk)
+    try:
+        findings = await run_in_threadpool(scanner.scan_contents, bytes(data), extension)
+    except scanner.UnreadableFile as error:
+        raise HTTPException(422, str(error)) from None
+    assessment = risk.assess(findings)
+    if USE_SUPABASE:
+        return await run_in_threadpool(
+            supabase_backend.save_scan,
+            user["id"], filename, len(data), findings, assessment,
         )
+    record = models.FileRecord(owner_id=user.id, filename=filename, size_bytes=len(data))
+    db.add(record)
+    db.flush()
+    result = models.ScanResult(file_id=record.id, findings=findings, assessment=assessment)
+    db.add(result)
+    db.flush()
+    response = scan_response(result, record)
+    db.commit()
+    return response
 
-    # Create access token
-    access_token = auth.create_access_token(
-        {
-            "sub": str(existing_user.id),
-            "role": existing_user.role
-        }
+
+def saved_assessment(result: models.ScanResult):
+    if result.assessment is None:
+        return risk.assess(result.findings, legacy=True)
+    return result.assessment
+
+
+def scan_response(result: models.ScanResult, record: models.FileRecord) -> schemas.ScanResponse:
+    return schemas.ScanResponse(
+        id=result.id, file_id=record.id, filename=record.filename,
+        size_bytes=record.size_bytes, findings=result.findings,
+        risk=saved_assessment(result),
     )
 
+
+@app.get("/api/scans", response_model=schemas.ScanHistory)
+def scan_history(
+    before: int | None = Query(default=None, gt=0),
+    user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    limit = HISTORY_PAGE_SIZE + 1
+    if USE_SUPABASE:
+        rows = supabase_backend.list_scans(user["id"], before, limit)
+        entries = [
+            schemas.ScanHistoryItem(
+                id=row["id"], filename=row["filename"], created_at=row["created_at"],
+                score=row["risk"]["score"], level=row["risk"]["level"],
+            )
+            for row in rows
+        ]
+    else:
+        query = (
+            db.query(models.ScanResult, models.FileRecord)
+            .join(models.FileRecord, models.ScanResult.file_id == models.FileRecord.id)
+            .filter(models.FileRecord.owner_id == user.id)
+        )
+        if before is not None:
+            query = query.filter(models.ScanResult.id < before)
+        entries = []
+        for result, record in query.order_by(models.ScanResult.id.desc()).limit(limit):
+            assessment = saved_assessment(result)
+            timestamp = record.created_at
+            entries.append(schemas.ScanHistoryItem(
+                id=result.id, filename=record.filename,
+                created_at=timestamp if timestamp.tzinfo else timestamp.replace(tzinfo=timezone.utc),
+                score=assessment["score"], level=assessment["level"],
+            ))
+    items = entries[:HISTORY_PAGE_SIZE]
+    return schemas.ScanHistory(
+        items=items, next_before=items[-1].id if len(entries) > HISTORY_PAGE_SIZE else None,
+    )
+
+
+@app.get("/api/scans/{scan_id}", response_model=schemas.ScanResponse)
+def read_scan(
+    scan_id: int,
+    user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if USE_SUPABASE:
+        return supabase_backend.read_scan(user["id"], scan_id)
+    return scan_response(*get_owned_scan(db, user.id, scan_id))
+
+
+def get_owned_scan(db: Session, owner_id: int, scan_id: int):
+    match = (
+        db.query(models.ScanResult, models.FileRecord)
+        .join(models.FileRecord, models.ScanResult.file_id == models.FileRecord.id)
+        .filter(models.ScanResult.id == scan_id, models.FileRecord.owner_id == owner_id)
+        .first()
+    )
+    if match is None:
+        raise HTTPException(404, "Scan not found.")
+    return match
+
+
+@app.get("/api/scans/{scan_id}/activity", response_model=schemas.ScanActivity)
+def scan_activity(
+    scan_id: int,
+    user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if USE_SUPABASE:
+        count = supabase_backend.count_recent_scans(user["id"], scan_id, ACTIVITY_WINDOW)
+    else:
+        _, record = get_owned_scan(db, user.id, scan_id)
+        cutoff = record.created_at - ACTIVITY_WINDOW
+        timestamp = models.FileRecord.created_at
+        end = record.created_at
+        if db.get_bind().dialect.name == "sqlite":
+            # SQLite may store timestamps with or without fractional seconds.
+            timestamp = func.julianday(timestamp)
+            cutoff, end = func.julianday(cutoff), func.julianday(end)
+        count = (
+            db.query(models.ScanResult)
+            .join(models.FileRecord, models.ScanResult.file_id == models.FileRecord.id)
+            .filter(
+                models.FileRecord.owner_id == user.id,
+                models.FileRecord.id <= record.id,
+                timestamp > cutoff,
+                timestamp <= end,
+            )
+            .count()
+        )
+    alert = None
+    if count >= ACTIVITY_SCAN_THRESHOLD:
+        alert = schemas.ActivityAlert(scan_count=count, window_minutes=int(ACTIVITY_WINDOW.total_seconds() // 60))
+    return schemas.ScanActivity(alert=alert)
+
+
+@app.get("/api/scans/{scan_id}/transfer-policy", response_model=schemas.TransferPolicy)
+def transfer_policy(scan_id: int, user=Depends(get_current_user), db: Session = Depends(get_db)):
+    if USE_SUPABASE:
+        scan = supabase_backend.read_scan(user["id"], scan_id)
+    else:
+        scan = scan_response(*get_owned_scan(db, user.id, scan_id)).model_dump()
+    action = risk.TRANSFER_ACTIONS[scan["risk"]["level"]]
+    return {"filename": scan["filename"], "action": action, "risk": scan["risk"]}
+
+
+def require_admin(user=Depends(get_current_user)):
+    role = user["role"] if USE_SUPABASE else user.role
+    if role != "admin":
+        raise HTTPException(403, "Administrator access is required.")
+    return user
+
+
+def incident_scan(scan_id, db):
+    if USE_SUPABASE:
+        rows = supabase_backend.request(
+            f"/rest/v1/dlp_scans?id=eq.{scan_id}&select=risk&limit=1", storage=True
+        )
+        assessment = rows[0]["risk"] if rows else None
+    else:
+        scan = db.get(models.ScanResult, scan_id)
+        assessment = saved_assessment(scan) if scan else None
+    if not assessment or assessment["level"] not in risk.INCIDENT_LEVELS:
+        raise HTTPException(404, "Incident not found.")
+
+
+@app.get("/api/admin/incidents", response_model=schemas.IncidentPage)
+def list_incidents(
+    before: int | None = Query(default=None, gt=0),
+    admin=Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    if USE_SUPABASE:
+        levels = ",".join(risk.INCIDENT_LEVELS)
+        filters = f"risk->>level=in.({levels})&order=id.desc&limit={HISTORY_PAGE_SIZE + 1}&select=id,filename,created_at,risk"
+        if before is not None:
+            filters += f"&id=lt.{before}"
+        rows = supabase_backend.request("/rest/v1/dlp_scans?" + filters, storage=True)
+        page = rows[:HISTORY_PAGE_SIZE]
+        ids = ",".join(str(row["id"]) for row in page)
+        reviews = supabase_backend.request(
+            "/rest/v1/dlp_incident_reviews?scan_id=in.(" + ids + ")&select=scan_id,status,note",
+            storage=True,
+        ) if ids else []
+        by_scan = {review["scan_id"]: review for review in reviews}
+        items = [
+            {**row, "review": by_scan.get(row["id"])}
+            for row in page
+        ]
+        return {"items": items, "next_before": items[-1]["id"] if len(rows) > HISTORY_PAGE_SIZE else None}
+    query = (
+        db.query(models.ScanResult, models.FileRecord, models.IncidentReview)
+        .join(models.FileRecord, models.ScanResult.file_id == models.FileRecord.id)
+        .outerjoin(models.IncidentReview, models.IncidentReview.scan_id == models.ScanResult.id)
+    )
+    if before is not None:
+        query = query.filter(models.ScanResult.id < before)
+    items = []
+    for scan, record, review in query.order_by(models.ScanResult.id.desc()).yield_per(100):
+        assessment = saved_assessment(scan)
+        if assessment["level"] not in risk.INCIDENT_LEVELS:
+            continue
+        items.append({
+            "id": scan.id, "filename": record.filename, "risk": assessment,
+            "created_at": record.created_at.replace(tzinfo=timezone.utc) if record.created_at.tzinfo is None else record.created_at,
+            "review": {"status": review.status, "note": review.note} if review else None,
+        })
+        if len(items) > HISTORY_PAGE_SIZE:
+            break
     return {
-        "message": "Login successful",
-        "access_token": access_token,
-        "token_type": "bearer",
-        "username": existing_user.username,
-        "role": existing_user.role
+        "items": items[:HISTORY_PAGE_SIZE],
+        "next_before": items[HISTORY_PAGE_SIZE - 1]["id"] if len(items) > HISTORY_PAGE_SIZE else None,
     }
+
+
+@app.post("/api/admin/incidents/{scan_id}/review", response_model=schemas.ReviewUpdate)
+def save_incident_review(
+    scan_id: int, review: schemas.ReviewUpdate,
+    admin=Depends(require_admin), db: Session = Depends(get_db),
+):
+    incident_scan(scan_id, db)
+    values = review.model_dump()
+    if USE_SUPABASE:
+        supabase_backend.request(
+            "/rest/v1/dlp_incident_reviews", storage=True, upsert=True,
+            data={"scan_id": scan_id, "reviewer_id": admin["id"], **values},
+        )
+    else:
+        values["reviewer_id"] = admin.id
+        statement = sqlite_insert(models.IncidentReview).values(scan_id=scan_id, **values)
+        db.execute(statement.on_conflict_do_update(index_elements=["scan_id"], set_=values))
+        db.commit()
+    return review
+
+
+app.mount("/frontend", StaticFiles(directory=Path(__file__).resolve().parent.parent / "frontend", html=True), name="frontend")

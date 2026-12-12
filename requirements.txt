@@ -1,0 +1,12 @@
+# Versions used by the verified local account backend.
+fastapi==0.162.0
+SQLAlchemy==2.1.6
+uvicorn==0.54.0
+python-jose[cryptography]==3.5.0
+passlib==1.7.4
+# Compatible with the existing Passlib bcrypt integration.
+bcrypt==4.0.1
+email-validator==2.3.0
+pypdf==7.2.0
+openpyxl==3.1.5
+defusedxml==0.7.1

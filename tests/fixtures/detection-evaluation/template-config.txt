@@ -1,0 +1,3 @@
+Deployment template
+password=<your-password>
+api_key=YOUR_API_KEY

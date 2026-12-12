@@ -1,0 +1,2 @@
+Furniture ERP integration
+DATABASE_URL=postgresql://stock_user:OakCabinet-72!@db.example.invalid:5432/inventory

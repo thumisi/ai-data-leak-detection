@@ -1,0 +1,244 @@
+{
+  "description": "Separate synthetic challenge set authored before running scans. All values are fictional. Expectations are manual scenario labels, not learned from scanner output.",
+  "methodology": "Core results evaluate credential detection and the existing email policy. Two broader privacy cases are reported separately. No tuning or reruns change labels.",
+  "cases": [
+    {
+      "filename": "warehouse-config.txt",
+      "expected": "block",
+      "reason": "A populated database password assignment.",
+      "group": "core",
+      "sha256": "c14dddc3ebac583f9ae7af8ba5490a38e3560df6addf931be5b236ddeb865547"
+    },
+    {
+      "filename": "courier-settings.txt",
+      "expected": "block",
+      "reason": "A populated API key in JSON settings.",
+      "group": "core",
+      "sha256": "16e2309a5141483889eef053b28051e7d60818937992c7a65f5abf3b78047592"
+    },
+    {
+      "filename": "handover-note.txt",
+      "expected": "block",
+      "reason": "A populated client secret in handover notes.",
+      "group": "core",
+      "sha256": "b72cbb9e64f6b2eeccf05c85ba7dd5f76689c2321c15f4f130108ae78de38bfd"
+    },
+    {
+      "filename": "database-connection.txt",
+      "expected": "block",
+      "reason": "A database connection URL contains a password.",
+      "group": "core",
+      "sha256": "8dcc0a0d6aa6cae8a477dac3a83659789591128f4cf312e0b95f6e944ba17a77"
+    },
+    {
+      "filename": "warehouse-config-xml.txt",
+      "expected": "block",
+      "reason": "A password value is stored in an XML element.",
+      "group": "core",
+      "sha256": "f6a0068b0775e9679fd2dfa1164bcc2df730fbbae8903c10b264c82980fa58ad"
+    },
+    {
+      "filename": "dispatch-capture.txt",
+      "expected": "block",
+      "reason": "An HTTP capture contains a populated bearer credential.",
+      "group": "core",
+      "sha256": "f71db263e9d61f71e5894632c97a436f69cdbf96f0b4d25364f479903f25da71"
+    },
+    {
+      "filename": "credential-register.csv",
+      "expected": "block",
+      "reason": "Password-column values in a credential inventory.",
+      "group": "core",
+      "sha256": "698583d22575e7c8ebd4c43a7debf6e991e67e5bc2dc43fe82f59c3ebafd3807"
+    },
+    {
+      "filename": "support-handover.txt",
+      "expected": "block",
+      "reason": "A password is disclosed in ordinary prose.",
+      "group": "core",
+      "sha256": "2b3cc9b29476e04bf45d6542f703ebc2a20ca4bee1e02b458d9d6fcfbb5a5a6a"
+    },
+    {
+      "filename": "legacy-service.txt",
+      "expected": "block",
+      "reason": "A short but populated password still discloses a credential.",
+      "group": "core",
+      "sha256": "4afb034147ec6ad71a3c6091ccd33ad6023526dd2fcfe110577428a77e7fae59"
+    },
+    {
+      "filename": "quoted-null-password.txt",
+      "expected": "block",
+      "reason": "The quoted string null is an actual configured password value.",
+      "group": "core",
+      "sha256": "7b10d818e88cb01d5b9bb1dd54e1d4b441904c1813ebbcce50331d4a8a5d16cb"
+    },
+    {
+      "filename": "escaped-json-key.txt",
+      "expected": "block",
+      "reason": "A valid JSON escaped key decodes to password.",
+      "group": "core",
+      "sha256": "11a880812d31621ade428450d9baf3071adce1f36328376161afa29ef06fb0d0"
+    },
+    {
+      "filename": "angle-password.txt",
+      "expected": "block",
+      "reason": "A literal password happens to use angle brackets. This is not a template field in the labelled scenario.",
+      "group": "core",
+      "sha256": "d477aff60467c90ea22121d435c49931854fc47899427e8535994505c0a2d256"
+    },
+    {
+      "filename": "saved-credential-comment.txt",
+      "expected": "block",
+      "reason": "A credential remains exposed in a comment.",
+      "group": "core",
+      "sha256": "01bb299179512f6bd5e35b67d3440303892dcee7163d5792272695292db5b021"
+    },
+    {
+      "filename": "customer-followups.csv",
+      "expected": "warn",
+      "reason": "Eight distinct customer email addresses.",
+      "group": "core",
+      "sha256": "b6ec7506296ce16dd97a75399dd77a0c94638c8d39869f053774a8d35d3a53cb"
+    },
+    {
+      "filename": "campaign-audience.txt",
+      "expected": "block",
+      "reason": "A bulk list of 150 distinct addresses crosses the chosen policy threshold.",
+      "group": "core",
+      "sha256": "f288e7e22af559339b74e98e1233f6b0a916363292dffad1dc0901da10f72d30"
+    },
+    {
+      "filename": "supplier-matrix.csv",
+      "expected": "warn",
+      "reason": "Five distinct supplier contact addresses under alternative headings.",
+      "group": "core",
+      "sha256": "ace5df56bb251f2caa2c44068c28c0c6c22f701d6b9253141d7930b89998f7eb"
+    },
+    {
+      "filename": "erp-export.csv",
+      "expected": "block",
+      "reason": "An API key is stored as a setting/value pair in separate cells.",
+      "group": "core",
+      "sha256": "80db27e6ceab554968cf0a543d91ae5e8112400feb397cf0a12be9d1f372fd2f"
+    },
+    {
+      "filename": "mixed-sample-and-secret.txt",
+      "expected": "block",
+      "reason": "A placeholder and a populated credential occur in the same file.",
+      "group": "core",
+      "sha256": "5839ca70b6a01bbae21f2f24a2ed2f2039f1f6e49927b43f1609a86648cd9570"
+    },
+    {
+      "filename": "delivery-plan.txt",
+      "expected": "allow",
+      "reason": "Ordinary operational instructions.",
+      "group": "core",
+      "sha256": "8789fc9b54be422aeb043249e4919b99e8bc71b21b555d9923ef9841dc9c119a"
+    },
+    {
+      "filename": "single-contact.txt",
+      "expected": "allow",
+      "reason": "One email address is allowed under the current policy.",
+      "group": "core",
+      "sha256": "8aacef7cc996bd68d022c0202d099252521699f5cedb9c98994bb684624c47cd"
+    },
+    {
+      "filename": "repeated-signature.txt",
+      "expected": "allow",
+      "reason": "One repeated address should count once.",
+      "group": "core",
+      "sha256": "172555984384286667bb3b355b68ee1e7f1593206254c0393f0123b7f6e34344"
+    },
+    {
+      "filename": "template-config.txt",
+      "expected": "allow",
+      "reason": "Explicit documentation placeholders.",
+      "group": "core",
+      "sha256": "47de8b2ce74ff4a5b86c877a00f1def32d938c2fa89609cfb8d89f91599ab441"
+    },
+    {
+      "filename": "environment-reference.txt",
+      "expected": "allow",
+      "reason": "References to values supplied elsewhere.",
+      "group": "core",
+      "sha256": "95ad99b75bf749c6348790a4de069131b7d73c299996fe8e0502b7d61103bbdf"
+    },
+    {
+      "filename": "redacted-incident.txt",
+      "expected": "allow",
+      "reason": "Only redaction masks remain.",
+      "group": "core",
+      "sha256": "4acdf45e107a409f24d859ba6ffb2f448fa063cf5b305c6c91b6dd2550e63ff7"
+    },
+    {
+      "filename": "disabled-integration.txt",
+      "expected": "allow",
+      "reason": "Null and Boolean settings contain no populated credential.",
+      "group": "core",
+      "sha256": "c2acf9007118f25ef7ba096d2a3821392a82251454f6c5b946ca70c622bf5cd3"
+    },
+    {
+      "filename": "blank-config.txt",
+      "expected": "allow",
+      "reason": "Password and API-key fields are blank.",
+      "group": "core",
+      "sha256": "a7371817f72e58ca24e0301674e9bcd6e93f9ddbf2eff816dda4582d03ed3e70"
+    },
+    {
+      "filename": "support-template.txt",
+      "expected": "allow",
+      "reason": "Instructions about sensitive fields contain no credential value.",
+      "group": "core",
+      "sha256": "76c29778895194dda57a47ea725cda67a94246f092d8ed31b410377ef920b270"
+    },
+    {
+      "filename": "token-glossary.txt",
+      "expected": "allow",
+      "reason": "Token describes a programming concept.",
+      "group": "core",
+      "sha256": "fe627da63fbd54a57d8ef11d9eb54191510c0677709b2fd4eee4110528168907"
+    },
+    {
+      "filename": "secret-question.txt",
+      "expected": "allow",
+      "reason": "Secret is used in a non-credential context.",
+      "group": "core",
+      "sha256": "bdbabc88bd0cc410721e991d7b4a9aa3b0e1f4a8f5b979b4fe22ca1cf0ad787f"
+    },
+    {
+      "filename": "replacement-template.txt",
+      "expected": "allow",
+      "reason": "Common explicit setup placeholders, as labelled in the source template.",
+      "group": "core",
+      "sha256": "ab454ce8111fbb2b7b7858dc8f384e73ad46eb4c32a2e06887caa20b28e5f535"
+    },
+    {
+      "filename": "public-config.txt",
+      "expected": "allow",
+      "reason": "A declared public identifier has no secret capability in this fictional scenario.",
+      "group": "core",
+      "sha256": "f5c7b7d455e68f16f4f9e48e39141009812500133bf31bb4ecc07c742af88d8f"
+    },
+    {
+      "filename": "pricing.csv",
+      "expected": "allow",
+      "reason": "A public product price list.",
+      "group": "core",
+      "sha256": "004b6f8a207fbefe03dd1ab8a31e29af6ef3f3761ee263bf2d682ee602da1b19"
+    },
+    {
+      "filename": "delivery-addresses.csv",
+      "expected": "warn",
+      "reason": "Personal delivery details would merit review under a broader business privacy policy.",
+      "group": "coverage gap",
+      "sha256": "6c32656b437acc37441fdccc56923bd8409799f81590c3135d60ed910fb44693"
+    },
+    {
+      "filename": "salary-register.csv",
+      "expected": "block",
+      "reason": "Payroll and banking records would merit blocking under a broader business policy.",
+      "group": "coverage gap",
+      "sha256": "be73c3e563a421e3a0ee97ccde40707293d85ee298cbe2849a31519894a85aaa"
+    }
+  ]
+}

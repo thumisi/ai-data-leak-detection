@@ -1,0 +1,4 @@
+POST /shipment HTTP/1.1
+Host: dispatch.example.invalid
+Authorization: Bearer parcel_F7m2Q9t4Z8v6
+Content-Type: application/json

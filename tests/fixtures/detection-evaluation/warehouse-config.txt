@@ -1,0 +1,4 @@
+Warehouse stock connector
+Environment=staging
+DB_PASSWORD=Workshop-Bridge-482!
+Timeout=30

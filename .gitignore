@@ -218,3 +218,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local account data and verification outputs
+*.db
+*.db-journal
+*.sqlite3
+tests/artifacts/

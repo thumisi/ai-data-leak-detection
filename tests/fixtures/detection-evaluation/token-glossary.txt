@@ -1,0 +1,3 @@
+Text parser glossary
+token = identifier
+A token is an element of source code.
