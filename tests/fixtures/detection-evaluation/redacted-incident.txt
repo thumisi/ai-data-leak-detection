@@ -1,0 +1,3 @@
+Sanitised ticket
+password = ********
+api_key = REDACTED

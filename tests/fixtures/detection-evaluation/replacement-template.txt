@@ -1,0 +1,3 @@
+New integration template
+api_key = REPLACE_ME
+password = CHANGE_ME

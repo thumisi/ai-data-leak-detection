@@ -1,917 +1,716 @@
-/* Page controllers: shared browser demo records + optional real backend sign-in. */
-(function () {
+(() => {
   "use strict";
-  const C = window.DLP,
-    $ = (s) => document.querySelector(s),
-    app = $("#app"),
-    dialog = $("#workflow-dialog"),
-    page = document.body.dataset.page;
-  const esc = (x) =>
-    String(x ?? "").replace(
-      /[&<>"']/g,
-      (c) =>
-        ({
-          "&": "&amp;",
-          "<": "&lt;",
-          ">": "&gt;",
-          '"': "&quot;",
-          "'": "&#39;",
-        })[c],
-    );
-  const fmt = (x) =>
-      new Date(x).toLocaleString("en-IN", {
-        dateStyle: "medium",
-        timeStyle: "short",
-      }),
-    size = (x) =>
-      x < 1048576
-        ? (x / 1024).toFixed(1) + " KB"
-        : (x / 1048576).toFixed(1) + " MB";
-  const badge = (x) =>
-    `<span class="badge ${["Low", "Medium", "High", "Critical", "Allow", "Warn", "Block"].includes(x) ? x.toLowerCase() : ""}">${esc(x)}</span>`;
-  const options = (values, current = "") =>
-    values
-      .map(
-        (x) =>
-          `<option value="${esc(x)}" ${x === current ? "selected" : ""}>${esc(x)}</option>`,
-      )
-      .join("");
-  const apiBase =
-    location.port === "8000" ? location.origin : "http://127.0.0.1:8000";
-  let state,
-    session = null,
-    storageMessage = "",
-    recoveredState = false,
-    selectedFile = null,
-    scenario = "public",
-    latestId = null,
-    scanBusy = false,
-    transferBusy = false,
-    transferDone = false,
-    reviewId = null,
-    toastTimer;
-  try {
-    const raw = localStorage.getItem(C.KEY);
-    state = raw ? C.restore(raw) : C.seed();
-    if (!raw) save();
-  } catch (err) {
-    state = C.seed();
-    recoveredState = true;
-    storageMessage =
-      "Saved demo records could not be read. Safe samples are loaded. Reset Demo Data to replace the damaged copy.";
+  const $ = (selector) => document.querySelector(selector);
+  const app = $("#app");
+  const page = document.body.dataset.page;
+  const sessionKey = "team-dlp-session-v1";
+  let token;
+
+  function escapeHtml(value) {
+    return String(value ?? "").replace(/[&<>"']/g, (character) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+    })[character]);
   }
-  function save() {
+
+  async function api(path, { method = "GET", data, authenticated = false } = {}) {
+    const file = data instanceof File;
+    const headers = {};
+    if (data !== undefined) headers["Content-Type"] = file ? "application/octet-stream" : "application/json";
+    if (authenticated) headers.Authorization = "Bearer " + token;
+    let response;
     try {
-      localStorage.setItem(C.KEY, JSON.stringify(state));
-      storageMessage = recoveredState
-        ? "Saved demo records could not be read. Safe sample records have been restored."
-        : "";
-      return true;
-    } catch (err) {
-      storageMessage =
-        "Browser storage is unavailable or full. This page works in memory, but navigation or refresh may discard changes.";
-      showStorageWarning();
-      return false;
+      response = await fetch(path, {
+        method, headers,
+        body: file ? data : data === undefined ? undefined : JSON.stringify(data),
+        signal: AbortSignal.timeout(20000),
+      });
+    } catch {
+      throw new Error("Could not reach the server. Check that the backend is running and try again.");
     }
-  }
-  function showStorageWarning() {
-    const el = $("#storage-warning");
-    if (el)
-      el.innerHTML = storageMessage
-        ? `<div class="demo-notice warning" role="status">${esc(storageMessage)}</div>`
-        : "";
-  }
-  function setSession(value) {
-    session = value;
-    try {
-      if (value) sessionStorage.setItem(C.SESSION, JSON.stringify(value));
-      else {
-        sessionStorage.removeItem(C.SESSION);
-        sessionStorage.removeItem("employeeName");
+    const result = await response.json().catch(() => null);
+    if (!response.ok) {
+      const detail = result?.detail;
+      if (authenticated && response.status === 401) {
+        clearSession();
+        location.replace("login.html#backend");
       }
-    } catch (err) {
-      toast(
-        "Browser session storage is unavailable. Demo entry cannot survive navigation.",
-      );
-      return false;
+      throw new Error(typeof detail === "string" ? detail
+        : Array.isArray(detail) ? detail.map((item) => item.msg).join(" ")
+        : "The server could not complete the request.");
     }
-    return true;
+    if (!result) throw new Error("The server returned an unexpected response.");
+    return result;
   }
-  function toast(text) {
-    clearTimeout(toastTimer);
-    $("#toast").textContent = text;
-    toastTimer = setTimeout(() => ($("#toast").textContent = ""), 5000);
-  }
-  const isAdmin = () => session?.role === "admin",
-    permitted = () =>
-      isAdmin()
-        ? state.scans
-        : state.scans.filter((r) => r.userId === session.id),
-    mine = () => state.scans.filter((r) => r.userId === session.id);
-  const scanLink = (file, id) => file + "?scan=" + encodeURIComponent(id);
-  const selectedScan = () => {
-    const id = new URLSearchParams(location.search).get("scan");
-    return (
-      permitted().find((r) => r.id === id) || (!id ? permitted()[0] : null)
-    );
-  };
-  function head(title, description, actions = "") {
-    return `<div class="page-title-row"><div><h1>${esc(title)}</h1><p>${esc(description)}</p></div><div class="actions">${actions}</div></div>`;
-  }
-  function shell() {
-    const admin = isAdmin(),
-      employeeSection = location.hash.slice(1) || "status";
-    const links = [
-      ["employee.html", "Employee Status", "employee"],
-      ["employee.html#activity", "My Activity", "activity"],
-      ["file-scan.html", "File Scan", "file-scan"],
-      ["risk-analysis.html", "Risk Analysis", "risk-analysis"],
-      ["transfer.html", "Share / Transfer", "transfer"],
-      ...(admin
-        ? [
-            ["dashboard.html", "Dashboard", "dashboard"],
-            ["incidents.html", "Incidents", "incidents"],
-          ]
-        : []),
-      ["employee.html#about", "About / Scope", "about"],
-    ];
-    const active =
-      page === "employee"
-        ? employeeSection === "status"
-          ? "employee"
-          : employeeSection
-        : page;
-    app.innerHTML = `<header class="agent-header"><div class="brand"><span class="brand-icon" aria-hidden="true">🛡️</span><div><h2>Company Data Protection</h2><small>${esc(session.name)} · ${admin ? "Administrator" : "Employee"} · ${session.mode === "demo" ? "Demo entry" : "Backend sign-in"}</small></div></div><button class="logout-btn" data-action="logout">Logout</button></header><div class="agent-layout"><nav class="agent-sidebar" aria-label="Project navigation">${links.map(([url, label, key]) => `<a class="nav-item ${key === active ? "active" : ""}" ${key === active ? 'aria-current="page"' : ""} href="${url}">${label}</a>`).join("")}</nav><main class="agent-content" id="content" tabindex="-1"><div id="storage-warning"></div><div id="page-content">${content()}</div><footer>Phase I prototype: scans use predefined fictional scenarios and illustrative policy scores. No file contents are read, uploaded, or saved. No email, cloud upload, real transfer interception, operating-system monitoring, or network monitoring occurs.</footer></main></div>`;
-    showStorageWarning();
-    bindPage();
-  }
-  function content() {
-    switch (page) {
-      case "employee":
-        return employee();
-      case "dashboard":
-        return dashboard();
-      case "file-scan":
-        return scanPage();
-      case "risk-analysis":
-        return riskPage();
-      case "incidents":
-        return incidentPage();
-      case "transfer":
-        return transferPage();
-      case "blocked":
-        return blockedPage();
-      default:
-        return "";
+
+  function clearSession() {
+    token = undefined;
+    try {
+      sessionStorage.removeItem(sessionKey);
+    } catch {
+      // Storage may be disabled.
     }
   }
-  function stats(rows) {
-    const t = C.totals(rows);
-    return `<section class="stats-grid" aria-label="Scan decision totals">${[
-      ["Files scanned", t.scans, "One final decision per scan", ""],
-      ["Allowed", t.Allow, "Low risk", "allow"],
-      ["Warnings", t.Warn, "Medium risk", "warn"],
-      ["Blocked", t.Block, "High + Critical", "block"],
-    ]
-      .map(
-        ([label, count, hint, style]) =>
-          `<article class="stat-card ${style}"><h3>${label}</h3><div class="stat-number" data-count="${label}">${count}</div><small>${hint}</small></article>`,
-      )
-      .join("")}</section>`;
-  }
-  function scanTable(rows) {
-    return rows.length
-      ? `<div class="table-wrapper"><table><thead><tr><th scope="col">File / scan</th><th scope="col">Employee / time</th><th scope="col">Risk</th><th scope="col">Decision</th><th scope="col">Details</th></tr></thead><tbody>${rows
-          .map((r) => {
-            const p = C.policy(r.score);
-            return `<tr><td>${esc(r.filename)}<small>${esc(r.type)} · ${size(r.size)}</small><small class="mono" title="${esc(r.id)}">SCN-${esc(r.id.slice(-8))}</small></td><td>${esc(r.userId)}<small>${esc(fmt(r.time))}</small></td><td>${badge(p.level)}<small>${r.score}/100</small></td><td>${badge(p.decision)}</td><td><a class="secondary-btn" href="${scanLink("risk-analysis.html", r.id)}">Details</a></td></tr>`;
-          })
-          .join("")}</tbody></table></div>`
-      : '<p class="empty">No scan records yet. Run a demo scan to begin.</p>';
-  }
-  function riskDistribution(rows) {
-    const t = C.totals(rows);
-    return `<section class="info-card"><h2>Risk distribution</h2><div class="risk-rows">${["Low", "Medium", "High", "Critical"].map((level) => `<div class="risk-row"><span>${level}</span><div class="risk-track" role="img" aria-label="${level}: ${t[level]} scans"><div class="risk-fill ${level.toLowerCase()}" style="width:${t.scans ? (t[level] / t.scans) * 100 : 0}%"></div></div><strong>${t[level]}</strong></div>`).join("")}</div><p class="help" style="margin-top:15px">Critical notifications are separate from scan totals.</p></section>`;
-  }
-  function notifications() {
-    const rows = isAdmin()
-      ? state.notifications.slice(0, 6)
-      : state.incidents
-          .filter((i) => mine().some((r) => r.id === i.scanId))
-          .slice(0, 6)
-          .map((i) => {
-            const r = state.scans.find((r) => r.id === i.scanId);
-            return {
-              scanId: r.id,
-              time: r.time,
-              text: C.SCENARIOS[r.scenario].reason,
-            };
-          });
-    return `<section class="info-card"><h2>${isAdmin() ? "Critical notifications" : "Recent notifications"}</h2>${rows.length ? `<ul class="notification-list">${rows.map((n) => `<li><p>${esc(n.text)}</p><small>${esc(state.scans.find((r) => r.id === n.scanId)?.filename)} · ${esc(fmt(n.time))}</small></li>`).join("")}</ul>` : '<p class="empty">No notifications yet.</p>'}</section>`;
-  }
-  function employee() {
-    const section = location.hash.slice(1) || "status";
-    if (section === "activity") {
-      const rows = state.activities.filter((a) => a.userId === session.id);
-      return (
-        head(
-          "My Activity",
-          "Your scans, confirmed warnings, simulated transfers, and blocked attempts.",
-        ) +
-        `<section class="info-card">${
-          rows.length
-            ? `<ul class="notification-list">${rows
-                .map((a) => {
-                  const r = state.scans.find((r) => r.id === a.scanId),
-                    p = C.policy(r.score),
-                    label = {
-                      scan: "Demo scan completed",
-                      transfer: "Simulated transfer completed",
-                      "warning-confirmed":
-                        "Warning confirmed; simulated transfer completed",
-                      blocked: "Simulated transfer blocked",
-                    }[a.type];
-                  return `<li><p><strong>${label}</strong> · ${esc(r.filename)}</p><small>${esc(fmt(a.time))}${a.destination ? " · " + esc(a.destination) : ""}</small><span>${badge(p.level)} ${badge(p.decision)}</span></li>`;
-                })
-                .join("")}</ul>`
-            : '<p class="empty">No activity yet. Run a demo scan first.</p>'
-        }</section>`
-      );
+
+  function loginPage(cloud) {
+    app.innerHTML = `
+      <main class="entry" id="content">
+        <section class="intro">
+          <p class="eyebrow"><span class="signal"></span> Data protection</p>
+          <h1>Company data<br><span>protection.</span></h1>
+          <p class="intro-copy">Scan documents for exposed credentials and contact lists, plus delivery and payroll records in spreadsheets. See which findings contribute to the risk score.</p>
+          <dl class="facts">
+            <div><dt>File formats</dt><dd>5</dd></div>
+            <div><dt>Upload limit</dt><dd>1 MiB</dd></div>
+            <div><dt>Score range</dt><dd>0–100</dd></div>
+          </dl>
+        </section>
+
+        <section class="panel auth-panel" aria-labelledby="auth-title">
+          <div class="panel-heading"><h2 id="auth-title">Sign in</h2></div>
+          <form id="loginForm">
+            <label class="field">Action
+              <select id="auth-mode"><option value="signin">Sign in</option><option value="register">Register</option></select>
+            </label>
+            <label class="field" id="username-field">Username
+              <input id="employeeId" name="username" minlength="3" maxlength="100" pattern="[A-Za-z0-9_.\\-]+" autocomplete="username">
+            </label>
+            <label class="field" id="email-field" hidden>Email
+              <input id="email" name="email" type="email" maxlength="150" autocomplete="${cloud ? "username" : "email"}">
+            </label>
+            <label class="field">Password
+              <input id="password" name="password" type="password" maxlength="72" required autocomplete="current-password">
+            </label>
+            <p class="help" id="password-help" hidden>Use at least six characters.</p>
+            <button type="submit" class="button button-primary" id="loginButton">Sign in</button>
+            <p class="status" id="loginMessage" role="status"></p>
+          </form>
+        </section>
+      </main>`;
+
+    const mode = $("#auth-mode");
+    const username = $("#employeeId");
+    const email = $("#email");
+    const password = $("#password");
+    const button = $("#loginButton");
+    const status = $("#loginMessage");
+
+    function updateForm() {
+      const register = mode.value === "register";
+      username.required = !cloud || register;
+      email.required = cloud || register;
+      $("#username-field").hidden = !username.required;
+      $("#email-field").hidden = !email.required;
+      password.minLength = register ? 6 : 1;
+      password.autocomplete = register ? "new-password" : "current-password";
+      $("#password-help").hidden = !register;
+      $("#auth-title").textContent = register ? "Create an account" : "Sign in";
+      button.textContent = register ? "Create account" : "Sign in";
+      status.textContent = "";
     }
-    if (section === "about" || section === "settings")
-      return (
-        head(
-          "About this prototype",
-          "Implemented frontend workflow and future development.",
-        ) +
-        `<section class="info-card"><h2>What works now</h2><p>Demo entry, four deterministic scan scenarios, linked records, policy decisions, simulated transfers, persistent local reviews, and metadata reports.</p><h2>Scope and limits</h2><p>This is a browser demonstration, not endpoint security software. No USB, application, device, or network activity is monitored. No real transfer is blocked.</p><p>Real backend sign-in is available separately. Scan and review records remain local fictional metadata, even after backend sign-in. Frontend role separation is not a security boundary.</p><h2>Planned work</h2><p>Regex/NLP content detection, evaluated behaviour models, validated thresholds, server-side scan/review permissions, and approved transfer integrations.</p></section>`
-      );
-    return (
-      head(
-        "Employee workspace",
-        "Welcome, " +
-          session.name +
-          ". Follow a demo file from scan to policy decision.",
-        `<a class="primary-btn" href="file-scan.html">Run Demo Scan</a>`,
-      ) +
-      `<div class="demo-notice">Demo workspace ready. Your device is not being secured or monitored by this website.</div>` +
-      stats(mine()) +
-      `<div class="two-column"><section class="info-card"><div class="panel-head"><h2>Recent scans</h2><a href="risk-analysis.html">View scan history</a></div>${scanTable(mine().slice(0, 5))}</section>${notifications()}</div>` +
-      riskDistribution(mine())
-    );
-  }
-  function dashboard() {
-    return (
-      head(
-        "Administrator dashboard",
-        "Totals and incidents use the same shared demo records.",
-        `<button class="secondary-btn" data-action="refresh">Refresh Records</button><button class="secondary-btn" data-action="export">Export CSV</button>`,
-      ) +
-      stats(state.scans) +
-      `<div class="demo-notice">${state.users.filter((u) => u.role === "employee").length} fictional employee accounts · ${state.incidents.length} incidents · ${state.incidents.filter((i) => i.status !== "Resolved").length} pending reviews. Feedback never changes the original scan decision.</div><div class="two-column"><section class="info-card"><div class="panel-head"><h2>Recent scans</h2><a href="incidents.html">Review incidents</a></div>${scanTable(state.scans.slice(0, 5))}</section>${notifications()}</div>` +
-      riskDistribution(state.scans) +
-      `<section class="info-card"><h2>Demo data controls</h2><p class="help">CSV contains metadata and fictional review notes only. Keep notes non-sensitive.</p><div class="actions"><button class="danger-btn" data-action="clear">Clear Scan Records</button><button class="danger-btn" data-action="reset">Reset Demo Data</button></div></section>`
-    );
-  }
-  function result(r) {
-    const p = C.policy(r.score),
-      d = C.SCENARIOS[r.scenario];
-    return `<div class="score-number">${r.score}<small> / 100</small></div>${badge(p.level)} ${badge(p.decision)}<p class="help">Illustrative policy score</p><dl class="detail-grid"><div><dt>Scan ID</dt><dd class="mono">${esc(r.id)}</dd></div><div><dt>Time</dt><dd>${esc(fmt(r.time))}</dd></div><div><dt>File details</dt><dd>${esc(r.filename)} · ${size(r.size)} · ${esc(r.type)}</dd></div><div><dt>Selected scenario</dt><dd>${esc(d.title)}</dd></div><div><dt>Scenario findings</dt><dd>${d.categories.map(esc).join("<br>")}</dd></div><div><dt>Decision explanation</dt><dd>${esc(d.reason)}</dd></div></dl><div class="demo-notice"><strong>Suggested action</strong><br>${esc(d.suggestion)}${p.level === "Critical" ? "<br>A demo administrator notification was created." : ""}</div><p class="help">The scenario supplies these findings. No file content was inspected and no AI inference occurred.</p>`;
-  }
-  function scanPage() {
-    const r = mine().find((r) => r.id === latestId);
-    return (
-      head(
-        "File Scan & Data Detection",
-        "Choose file metadata and a labelled scenario. Results are deterministic demonstrations.",
-      ) +
-      `<div class="two-column"><section class="info-card"><h2>Prepare a demo scan</h2><form id="scan-form"><div class="upload-box" id="dropzone"><div class="upload-icon" aria-hidden="true">📂</div><h3>Drop one file here or browse</h3><label for="fileInput" class="help">TXT, CSV, PDF, DOCX, XLSX · maximum 50 MB</label><input type="file" id="fileInput" accept=".txt,.csv,.pdf,.docx,.xlsx" ${scanBusy ? "disabled" : ""}><p class="help">Only filename, size, and extension are used.</p></div><p class="selection" id="selectedFile">${selectedFile ? fileLabel() : "No file selected."}</p><label class="field">Demo scenario<select id="scenario" ${scanBusy ? "disabled" : ""}>${Object.entries(
-        C.SCENARIOS,
-      )
-        .map(
-          ([key, d]) =>
-            `<option value="${key}" ${key === scenario ? "selected" : ""}>${esc(d.title)} — ${C.policy(d.score).level} (${d.score}/100)</option>`,
-        )
-        .join(
-          "",
-        )}</select></label><div class="actions"><button class="secondary-btn" type="button" data-action="sample" ${scanBusy ? "disabled" : ""}>Use Sample Metadata</button><button class="primary-btn" id="scanButton" ${scanBusy ? "disabled" : ""}>${scanBusy ? "Running Demo Scan…" : "Run Demo Scan"}</button></div><div id="scanMessage" role="alert"></div><div id="scan-progress" role="status" aria-live="polite">${scanBusy ? '<div class="operation-progress"></div>Applying predefined scenario findings…' : ""}</div></form><div class="demo-notice">No file contents are read, uploaded, or persisted. The selected scenario determines the result, regardless of filename or content.</div></section><section class="info-card" id="scanResults" aria-live="polite"><h2>Scan result</h2>${r ? result(r) + `<div class="actions"><a class="primary-btn" href="${scanLink("transfer.html", r.id)}">Simulate Transfer</a><a class="secondary-btn" href="${scanLink("risk-analysis.html", r.id)}">View Risk Analysis</a></div>` : '<p class="empty">Your scan result will appear here.</p>'}</section></div>`
-    );
-  }
-  function fileLabel() {
-    return (
-      esc(selectedFile.name) +
-      " · " +
-      size(selectedFile.size) +
-      " · " +
-      esc(selectedFile.name.split(".").pop().toUpperCase()) +
-      (selectedFile.sample ? " · fictional sample metadata" : "")
-    );
-  }
-  function policyTable() {
-    return `<section class="info-card"><h2>Shared demonstration policy</h2><div class="table-wrapper"><table><thead><tr><th>Inclusive score range</th><th>Risk level</th><th>Decision</th></tr></thead><tbody>${[
-      ["0–30", "Low", "Allow"],
-      ["31–60", "Medium", "Warn"],
-      ["61–80", "High", "Block"],
-      ["81–100", "Critical", "Block + Admin Alert"],
-    ]
-      .map((row) => `<tr>${row.map((x) => `<td>${esc(x)}</td>`).join("")}</tr>`)
-      .join(
-        "",
-      )}</tbody></table></div><p class="help" style="margin-top:14px">Illustrative policy thresholds requiring future validation. These are not measured model predictions.</p></section>`;
-  }
-  function riskPage() {
-    const rows = permitted(),
-      r = selectedScan();
-    return (
-      head(
-        "Risk Analysis & Assessment",
-        "Inspect a saved scan. Changing pages never recalculates its score.",
-      ) +
-      `<section class="info-card"><label class="field">Saved scan<select id="risk-scan"><option value="">Choose a scan</option>${rows.map((s) => `<option value="${esc(s.id)}" ${s.id === r?.id ? "selected" : ""}>${esc(s.filename)} · ${s.score}/100 · ${esc(s.id.slice(-8))}</option>`).join("")}</select></label></section>${r ? `<div class="two-column"><section class="info-card"><h2>Original scan assessment</h2>${result(r)}<a class="primary-btn" href="${scanLink("transfer.html", r.id)}">Simulate Transfer</a></section><section class="info-card"><h2>Scenario factor breakdown</h2><p class="help">Fixed fictional inputs, not observed user behaviour or threat probabilities.</p><div class="risk-breakdown">${C.SCENARIOS[r.scenario].factors.map((value, i) => `<div class="breakdown-card"><h3>${C.FACTORS[i]}</h3><div class="breakdown-value"><span>Illustrative input</span><strong>${value}/100</strong></div><div class="progress-track"><div class="progress-fill" style="width:${value}%"></div></div></div>`).join("")}</div><h3 style="margin-top:20px">Weighted calculation</h3><div class="table-wrapper"><table><thead><tr><th>Factor</th><th>Weight</th><th>Input</th><th>Contribution</th></tr></thead><tbody>${C.SCENARIOS[r.scenario].factors.map((value, i) => `<tr><td>${C.FACTORS[i]}</td><td>${C.WEIGHTS[i] * 100}%</td><td>${value}</td><td>${(value * C.WEIGHTS[i]).toFixed(2)}</td></tr>`).join("")}</tbody></table></div><p class="help" style="margin-top:15px">Rounded weighted sum = ${r.score}/100. No randomness or ML inference.</p></section></div>` : '<p class="empty">No accessible scan selected. Run a demo scan first.</p>'}${policyTable()}<section class="info-card"><h2>Scan history</h2>${searchFilters(false)}<div id="history-results">${scanTable(rows)}</div></section>`
-    );
-  }
-  function searchFilters(incidents) {
-    return `<div class="filters"><label class="field">${incidents ? "Search file, employee, or incident" : "Search filename"}<input type="search" id="search" maxlength="240" placeholder="Search…"></label><label class="field">Risk<select id="risk-filter">${options(["All risks", "Low", "Medium", "High", "Critical"])}</select></label><label class="field">Decision<select id="decision-filter">${options(["All decisions", "Allow", "Warn", "Block"])}</select></label>${incidents ? `<label class="field">Status<select id="status-filter">${options(["All statuses", "Open", "Under Review", "Resolved"])}</select></label><label class="field">Review<select id="feedback-filter">${options(["All reviews", "Pending review", "Genuine threat", "False alarm"])}</select></label>` : ""}<label class="field">Sort<select id="sort">${options(["Newest first", "Oldest first"])}</select></label></div><p class="help" id="result-count" aria-live="polite"></p>`;
-  }
-  function incidentTable(rows) {
-    return rows.length
-      ? `<div class="table-wrapper"><table><thead><tr><th>Incident / file</th><th>Employee / event time</th><th>Risk / decision</th><th>Status / review</th><th>Details</th></tr></thead><tbody>${rows
-          .map((i) => {
-            const r = state.scans.find((r) => r.id === i.scanId),
-              p = C.policy(r.score);
-            return `<tr><td><span class="mono" title="${esc(i.id)}">INC-${esc(i.id.slice(-8))}</span><small>${esc(r.filename)}</small></td><td>${esc(r.userId)}<small>${esc(fmt(r.time))}</small></td><td>${badge(p.level)} ${r.score}/100<small>${badge(p.decision)}</small></td><td>${badge(i.status)}<small>${esc(i.feedback)}</small></td><td><button class="secondary-btn" data-review="${esc(i.id)}">Review</button></td></tr>`;
-          })
-          .join("")}</tbody></table></div>`
-      : '<p class="empty">No matching incidents.</p>';
-  }
-  function incidentPage() {
-    return (
-      head(
-        "Incident Management",
-        "Review linked scans. Feedback and status persist locally; original policy decisions remain unchanged.",
-        `<button class="secondary-btn" data-action="export">Export CSV</button>`,
-      ) +
-      `<div class="stats-grid">${[
-        ["Total incidents", state.incidents.length],
-        ["Open", state.incidents.filter((i) => i.status === "Open").length],
-        [
-          "Under Review",
-          state.incidents.filter((i) => i.status === "Under Review").length,
-        ],
-        [
-          "Resolved",
-          state.incidents.filter((i) => i.status === "Resolved").length,
-        ],
-      ]
-        .map(
-          ([name, value]) =>
-            `<article class="stat-card"><h3>${name}</h3><div class="stat-number">${value}</div></article>`,
-        )
-        .join(
-          "",
-        )}</div><section class="info-card">${searchFilters(true)}<div id="incident-results">${incidentTable(state.incidents)}</div></section>`
-    );
-  }
-  function transferPage() {
-    const rows = mine(),
-      id = new URLSearchParams(location.search).get("scan"),
-      r = rows.find((r) => r.id === id);
-    return (
-      head(
-        "Share / Transfer",
-        "Every simulated transfer follows the selected scan’s original policy.",
-      ) +
-      `<div class="two-column"><section class="info-card"><h2>Simulate a transfer</h2><div class="demo-notice">Demo transfer only — no file leaves this application.</div><form id="transfer-form"><label class="field">Your scanned record<select id="transfer-scan" required><option value="">Choose a scanned file</option>${rows.map((s) => `<option value="${esc(s.id)}" ${s.id === r?.id ? "selected" : ""}>${esc(s.filename)} · ${C.policy(s.score).decision} · ${esc(s.id.slice(-8))}</option>`).join("")}</select></label><label class="field">Fictional destination<select id="destination">${options(C.DESTINATIONS)}</select></label><button class="primary-btn" id="transfer-button" ${rows.length ? "" : "disabled"}>Simulate Transfer</button><div id="transfer-result" role="status" aria-live="polite"></div></form>${rows.length ? "" : '<p class="empty">No scanned records. Run a demo scan first.</p>'}</section><section class="info-card"><h2>Decision preview</h2><div id="transfer-preview">${r ? result(r) : '<p class="empty">Choose a scanned record to see its policy.</p>'}</div></section></div>`
-    );
-  }
-  function blockedPage() {
-    const r = selectedScan();
-    return (
-      head(
-        "Blocked transfer explanation",
-        "“Blocked” means the demonstration prevents its own simulated transfer.",
-      ) +
-      `<section class="info-card">${r && C.policy(r.score).decision === "Block" ? result(r) : '<p class="empty">No accessible blocked scan was selected.</p>'}<div class="actions"><a class="primary-btn" href="file-scan.html">Run Another Demo Scan</a><a class="secondary-btn" href="employee.html">Employee Workspace</a></div></section>`
-    );
-  }
-  function filterRows() {
-    const inc = page === "incidents",
-      search = $("#search").value.toLowerCase(),
-      risk = $("#risk-filter").value,
-      decision = $("#decision-filter").value;
-    let rows = (
-      inc
-        ? state.incidents.map((i) => ({
-            i,
-            r: state.scans.find((r) => r.id === i.scanId),
-          }))
-        : permitted().map((r) => ({ r }))
-    ).filter(({ i, r }) => {
-      const p = C.policy(r.score),
-        text = inc ? r.filename + " " + r.userId + " " + i.id : r.filename;
-      return (
-        text.toLowerCase().includes(search) &&
-        (risk === "All risks" || p.level === risk) &&
-        (decision === "All decisions" || p.decision === decision) &&
-        (!inc ||
-          (($("#status-filter").value === "All statuses" ||
-            i.status === $("#status-filter").value) &&
-            ($("#feedback-filter").value === "All reviews" ||
-              i.feedback === $("#feedback-filter").value)))
-      );
+
+    mode.addEventListener("change", updateForm);
+    updateForm();
+    if (location.hash === "#backend") status.textContent = "Your session ended. Sign in again to continue.";
+
+    $("#loginForm").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (button.disabled) return;
+      const register = mode.value === "register";
+      const values = { username: username.value.trim(), email: email.value.trim(), password: password.value };
+      mode.disabled = button.disabled = true;
+      status.textContent = register ? "Creating account…" : "Signing in…";
+      try {
+        if (new TextEncoder().encode(values.password).length > 72) {
+          throw new Error("Password exceeds the 72 UTF-8 byte limit.");
+        }
+        if (register) {
+          await api(cloud ? "/api/auth/signup" : "/api/register", { method: "POST", data: values });
+          mode.value = "signin";
+          password.value = "";
+          updateForm();
+          status.textContent = cloud
+            ? "Check your inbox if email confirmation is required, then sign in."
+            : "Account created. Sign in with your username and password.";
+          password.focus();
+        } else {
+          const data = cloud ? { email: values.email, password: values.password }
+            : { username: values.username, password: values.password };
+          const result = await api(cloud ? "/api/auth/signin" : "/api/login", { method: "POST", data });
+          try {
+            sessionStorage.setItem(sessionKey, JSON.stringify({ mode: "backend", token: result.access_token }));
+          } catch {
+            throw new Error("Allow browser session storage to sign in.");
+          }
+          location.assign("overview.html");
+        }
+      } catch (error) {
+        status.textContent = error.message;
+      } finally {
+        mode.disabled = button.disabled = false;
+      }
     });
-    rows.sort(
-      (a, b) =>
-        (Date.parse(a.r.time) - Date.parse(b.r.time)) *
-        ($("#sort").value === "Newest first" ? -1 : 1),
-    );
-    $("#result-count").textContent =
-      rows.length + " matching " + (inc ? "incidents" : "scans");
-    $(inc ? "#incident-results" : "#history-results").innerHTML = inc
-      ? incidentTable(rows.map((x) => x.i))
-      : scanTable(rows.map((x) => x.r));
   }
-  function showDialog(html) {
-    if (dialog.open) dialog.close();
-    dialog.innerHTML = html;
-    dialog.showModal();
+
+  const riskLevels = ["Low", "Medium", "High", "Critical"];
+
+  function riskBadge(level) {
+    const tone = riskLevels.includes(level) ? level.toLowerCase() : "";
+    return `<span class="risk-level ${tone}">${escapeHtml(level)}</span>`;
   }
-  function reviewModal(id) {
-    if (!isAdmin()) return;
-    const i = state.incidents.find((i) => i.id === id);
-    if (!i) return;
-    reviewId = id;
-    const r = state.scans.find((r) => r.id === i.scanId);
-    showDialog(
-      `<h2 id="dialog-title">Administrator incident review</h2><p class="mono">${esc(i.id)}</p><p>Employee: ${esc(r.userId)}</p>${result(r)}<form id="review-form"><label class="field">Review classification<select name="feedback">${options(["Pending review", "Genuine threat", "False alarm"], i.feedback)}</select></label><label class="field">Incident status<select name="status">${options(["Open", "Under Review", "Resolved"], i.status)}</select></label><label class="field">Optional non-sensitive review note<textarea name="note" maxlength="500" placeholder="Fictional review notes only">${esc(i.note)}</textarea><small>Up to 500 characters. No personal data or secrets.</small></label><div id="review-error" role="alert"></div><div class="actions"><button class="secondary-btn" type="button" data-close>Cancel</button><button class="primary-btn">Save Feedback</button></div></form>`,
-    );
+
+  function riskReasons(reasons) {
+    return reasons.length ? `<ul class="findings">${reasons.map((reason) => `
+      <li><div><strong>${escapeHtml(reason.label)}</strong>
+        <span>${escapeHtml(reason.count)} ${reason.count === 1 ? "match" : "matches"}</span></div>
+        <span class="points">+${escapeHtml(reason.points)} pts</span></li>`).join("")}</ul>`
+      : '<p class="help">No findings matched the current rules.</p>';
   }
-  function confirmAction(title, text, run) {
-    showDialog(
-      `<h2 id="dialog-title">${esc(title)}</h2><p>${esc(text)}</p><div class="actions"><button class="secondary-btn" data-close>Cancel</button><button class="danger-btn" id="confirm-action">Confirm</button></div>`,
-    );
-    $("#confirm-action").onclick = () => {
-      dialog.close();
-      run();
-    };
+
+  function renderRisk(target, result) {
+    const { filename, risk } = result;
+    target.innerHTML = `
+      <p class="filename">${escapeHtml(filename)}</p>
+      <div class="score-row"><p class="score">${escapeHtml(risk.score)}<small> / 100</small></p>
+        ${riskBadge(risk.level)}</div>
+      <meter min="0" max="100" value="${escapeHtml(risk.score)}" aria-label="Risk score out of 100"></meter>
+      ${riskReasons(risk.reasons)}`;
   }
-  function chooseFile(file, sample = false) {
-    if (scanBusy) return;
-    selectedFile = file ? { name: file.name, size: file.size, sample } : null;
-    $("#selectedFile").textContent = selectedFile
-      ? selectedFile.name +
-        " · " +
-        size(selectedFile.size) +
-        " · " +
-        selectedFile.name.split(".").pop().toUpperCase() +
-        (sample ? " · fictional sample metadata" : "")
-      : "No file selected.";
-    const error = C.validateFile(selectedFile);
-    $("#scanMessage").innerHTML = error
-      ? `<div class="demo-notice error">${esc(error)}</div>`
-      : "";
-  }
-  function finishTransfer(id, destination, confirmed) {
+
+  async function showActivityAlert(scanId) {
+    const target = $("#activity-alert");
+    target.hidden = true;
     try {
-      const outcome = C.transfer(state, session.id, id, destination, confirmed);
-      save();
-      transferDone = true;
-      const r = state.scans.find((r) => r.id === id);
-      $("#transfer-result").innerHTML =
-        `<div class="demo-notice ${outcome === "blocked" ? "error" : ""}">${outcome === "blocked" ? "Simulated transfer blocked. " + esc(C.SCENARIOS[r.scenario].reason) : "Simulated transfer completed inside this prototype."}${r.score > 80 ? " A demo administrator notification was created." : ""}<br>No file left this application.</div>${outcome === "blocked" ? `<a class="secondary-btn" href="${scanLink("blocked.html", id)}">View Block Explanation</a>` : ""}`;
-    } catch (err) {
-      toast(err.message);
-      $("#transfer-button").disabled = false;
-    } finally {
-      transferBusy = false;
-    }
-  }
-  function bindPage() {
-    if (page === "file-scan") {
-      $("#scenario").onchange = (e) => {
-        scenario = e.target.value;
-        if (selectedFile?.sample) {
-          selectedFile = null;
-          $("#selectedFile").textContent =
-            "Scenario changed. Load its sample metadata or choose a file.";
-        }
-      };
-      $("#fileInput").onchange = (e) => chooseFile(e.target.files[0]);
-      const drop = $("#dropzone");
-      ["dragenter", "dragover"].forEach((type) =>
-        drop.addEventListener(type, (e) => {
-          e.preventDefault();
-          drop.classList.add("drag");
-        }),
-      );
-      ["dragleave", "drop"].forEach((type) =>
-        drop.addEventListener(type, (e) => {
-          e.preventDefault();
-          drop.classList.remove("drag");
-        }),
-      );
-      drop.addEventListener("drop", (e) => {
-        if (e.dataTransfer.files.length !== 1) {
-          $("#scanMessage").innerHTML =
-            '<div class="demo-notice error">Drop exactly one file.</div>';
-          return;
-        }
-        chooseFile(e.dataTransfer.files[0]);
-      });
-      $("#scan-form").onsubmit = async (e) => {
-        e.preventDefault();
-        if (scanBusy) return;
-        const error = C.validateFile(selectedFile);
-        if (error) {
-          $("#scanMessage").innerHTML =
-            `<div class="demo-notice error">${esc(error)}</div>`;
-          return;
-        }
-        const file = { ...selectedFile },
-          chosen = scenario;
-        scanBusy = true;
-        shell();
-        await new Promise((resolve) => setTimeout(resolve, 650));
-        try {
-          syncBeforeMutation();
-          C.ensureUser(state, session);
-          const r = C.addScan(state, session.id, file, chosen);
-          latestId = r.id;
-          save();
-          toast(
-            "Demo scan complete. Findings came from the selected scenario.",
-          );
-        } catch (err) {
-          toast(err.message);
-        } finally {
-          scanBusy = false;
-          shell();
-        }
-      };
-    }
-    if (page === "risk-analysis")
-      $("#risk-scan").onchange = (e) => {
-        const url = new URL(location.href);
-        if (e.target.value) url.searchParams.set("scan", e.target.value);
-        else url.searchParams.delete("scan");
-        history.replaceState(null, "", url);
-        shell();
-      };
-    if (page === "incidents" || page === "risk-analysis") {
-      [
-        "search",
-        "risk-filter",
-        "decision-filter",
-        "status-filter",
-        "feedback-filter",
-        "sort",
-      ].forEach((id) => {
-        const el = $("#" + id);
-        if (el)
-          el.addEventListener(id === "search" ? "input" : "change", filterRows);
-      });
-      filterRows();
-    }
-    if (page === "transfer") {
-      $("#transfer-scan").onchange = () => {
-        transferDone = false;
-        $("#transfer-button").disabled = false;
-        $("#transfer-result").innerHTML = "";
-        const r = mine().find((r) => r.id === $("#transfer-scan").value);
-        $("#transfer-preview").innerHTML = r
-          ? result(r)
-          : '<p class="empty">Choose a scanned record.</p>';
-      };
-      $("#destination").onchange = () => {
-        transferDone = false;
-        $("#transfer-button").disabled = !mine().length;
-        $("#transfer-result").innerHTML = "";
-      };
-      $("#transfer-form").onsubmit = (e) => {
-        e.preventDefault();
-        if (transferBusy || transferDone) return;
-        syncBeforeMutation();
-        const id = $("#transfer-scan").value,
-          destination = $("#destination").value,
-          r = mine().find((r) => r.id === id);
-        if (!r) {
-          toast("Choose one of your scanned records first.");
-          return;
-        }
-        transferBusy = true;
-        $("#transfer-button").disabled = true;
-        if (C.policy(r.score).decision === "Warn") {
-          showDialog(
-            `<h2 id="dialog-title">Confirm warning</h2><p>${esc(C.SCENARIOS[r.scenario].reason)}</p><div class="demo-notice warning">${esc(r.filename)} → ${esc(destination)}<br>${esc(C.SCENARIOS[r.scenario].suggestion)}</div><p>Demo transfer only — no file leaves this application.</p><div class="actions"><button class="secondary-btn" data-close>Cancel</button><button class="primary-btn" id="confirm-transfer">Confirm Demo Transfer</button></div>`,
-          );
-          $("#confirm-transfer").onclick = () => {
-            syncBeforeMutation();
-            finishTransfer(id, destination, true);
-            dialog.close();
-          };
-        } else finishTransfer(id, destination, false);
-      };
-    }
-  }
-  function syncBeforeMutation() {
-    try {
-      const raw = localStorage.getItem(C.KEY);
-      if (raw) state = C.restore(raw);
-    } catch (err) {
-      /* Continue with validated in-memory metadata and show storage notices on save. */
-    }
-  }
-  function loginPage() {
-    app.innerHTML = `<main id="content" class="entry-wrap"><section class="login-card"><div class="shield" aria-hidden="true">🛡️</div><h1>Company Data Protection</h1><p>Choose a role to explore the connected Phase I demonstration.</p><div class="actions"><button class="primary-btn" data-enter="employee">Enter Employee Demo</button><button class="secondary-btn" data-enter="admin">Enter Admin Demo</button></div><div class="demo-notice">Demo entry does not authenticate an account. Findings, transfers, and local reviews are fictional.</div><details id="backend-access"><summary>Backend sign-in / registration</summary><p class="help" style="margin-top:12px">Uses the real local FastAPI authentication endpoints. Scan and review data still remain a browser demo.</p><p class="help">Start the backend, then <a href="http://127.0.0.1:8000/app">open the local backend website</a> to register or sign in. Demo entry works without it.</p><form id="loginForm"><label class="field">Action<select id="auth-mode">${options(["Sign in", "Register"])}</select></label><label class="field">Username<input id="employeeId" name="username" required minlength="3" maxlength="100" autocomplete="username"></label><label class="field" id="email-field" hidden>Email<input id="email" name="email" type="email" maxlength="150" autocomplete="email"></label><label class="field">Password<input id="password" name="password" type="password" required maxlength="72" autocomplete="current-password"></label><p class="help" id="password-help">Your password goes only to your local backend and is never saved in browser storage.</p><button class="primary-btn" id="loginButton">Sign in to Backend</button><div id="loginMessage" role="status" aria-live="polite"></div></form></details><div id="storage-warning"></div><p class="help" style="margin-top:20px">No device monitoring or real transfer blocking occurs.</p><button class="danger-btn" data-action="reset">Reset Demo Data</button></section></main>`;
-    showStorageWarning();
-    $("#auth-mode").onchange = () => {
-      const register = $("#auth-mode").value === "Register";
-      $("#email-field").hidden = !register;
-      $("#email").required = register;
-      $("#password").minLength = register ? 8 : 1;
-      $("#password").autocomplete = register
-        ? "new-password"
-        : "current-password";
-      $("#password-help").textContent = register
-        ? "Use 8–72 characters, including uppercase, lowercase, a number, and a symbol. Maximum 72 UTF-8 bytes."
-        : "Your password goes only to your local backend and is never saved in browser storage.";
-      $("#loginButton").textContent = register
-        ? "Create Backend Account"
-        : "Sign in to Backend";
-      $("#loginMessage").textContent = "";
-    };
-    $("#loginForm").onsubmit = backendAuth;
-  }
-  let authBusy = false;
-  async function api(path, method = "GET", data = null, token = null) {
-    const controller = new AbortController(),
-      timer = setTimeout(() => controller.abort(), 8000);
-    try {
-      const response = await fetch(apiBase + path, {
-        method,
-        headers: {
-          ...(data ? { "Content-Type": "application/json" } : {}),
-          ...(token ? { Authorization: "Bearer " + token } : {}),
-        },
-        body: data ? JSON.stringify(data) : undefined,
-        signal: controller.signal,
-      });
-      const body = await response.json();
-      if (!response.ok)
-        throw Error(
-          typeof body.detail === "string"
-            ? body.detail
-            : Array.isArray(body.detail)
-              ? body.detail.map((x) => x.msg).join(" ")
-              : "Backend request failed.",
-        );
-      return body;
-    } catch (err) {
-      if (err.name === "AbortError" || err instanceof TypeError)
-        throw Error(
-          "Could not reach the local backend. Start it using README instructions, or use demo entry.",
-        );
-      throw err;
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-  async function backendAuth(e) {
-    e.preventDefault();
-    if (authBusy) return;
-    authBusy = true;
-    const register = $("#auth-mode").value === "Register",
-      button = $("#loginButton"),
-      password = $("#password").value;
-    button.disabled = true;
-    $("#auth-mode").disabled = true;
-    $("#loginMessage").textContent = register
-      ? "Creating account…"
-      : "Signing in…";
-    try {
-      if (new TextEncoder().encode(password).length > 72)
-        throw Error("Password exceeds the 72 UTF-8 byte limit.");
-      const data = { username: $("#employeeId").value.trim(), password };
-      if (register) {
-        data.email = $("#email").value.trim();
-        await api("/api/register", "POST", data);
-        $("#password").value = "";
-        $("#auth-mode").value = "Sign in";
-        $("#auth-mode").dispatchEvent(new Event("change"));
-        $("#loginMessage").textContent =
-          "Account created. Sign in with the same username and password. New accounts are employees.";
-      } else {
-        const response = await api("/api/login", "POST", data);
-        const user = await api("/api/me", "GET", null, response.access_token);
-        const value = {
-          id: "API-" + user.id,
-          name: user.username,
-          role: user.role,
-          mode: "backend",
-          token: response.access_token,
-        };
-        C.ensureUser(state, value);
-        save();
-        $("#password").value = "";
-        if (setSession(value))
-          location.href =
-            user.role === "admin" ? "dashboard.html" : "employee.html";
+      const { alert } = await api("/api/scans/" + scanId + "/activity", { authenticated: true });
+      if (alert) {
+        target.innerHTML = `<strong>Unusual activity</strong>
+          <p>This account completed ${escapeHtml(alert.scan_count)} scans in the
+          ${escapeHtml(alert.window_minutes)} minutes ending with this scan.</p>`;
+        target.hidden = false;
       }
-    } catch (err) {
-      $("#loginMessage").textContent = err.message;
-    } finally {
-      authBusy = false;
-      button.disabled = false;
-      $("#auth-mode").disabled = false;
+    } catch (error) {
+      target.textContent = "Could not check scan activity. " + error.message;
+      target.hidden = false;
     }
   }
-  async function boot() {
-    if (page === "login") {
-      loginPage();
+
+  function scanPage() {
+    $("#workspace-content").innerHTML = `
+      <header class="page-heading">
+        <div><h1>File Scan</h1><p>Check for exposed credentials, contact lists, and sensitive spreadsheet records.</p></div>
+      </header>
+      <div class="work-grid">
+        <section class="panel" aria-labelledby="scan-title">
+          <div class="panel-heading"><h2 id="scan-title">Upload a document</h2></div>
+          <p class="help">Supported formats are TXT, CSV, PDF, Word (DOCX), and Excel (XLSX). PDFs need selectable text.</p>
+          <form id="backend-scan-form">
+            <label class="file-field" for="fileInput">Choose a file <small>Up to 1 MiB</small></label>
+            <input id="fileInput" name="file" type="file" accept=".txt,.csv,.pdf,.docx,.xlsx" required>
+            <button class="button button-primary" type="submit">Scan file</button>
+          </form>
+        </section>
+        <section class="panel result-panel" aria-labelledby="result-title">
+          <div class="panel-heading"><h2 id="result-title">Scan result</h2></div>
+          <div id="backend-scan-status" role="status" aria-atomic="true">
+            <p class="help">Your score and findings will appear here after you scan a file.</p>
+          </div>
+          <a class="button button-secondary" id="saved-scan" hidden>View saved risk assessment</a>
+          <aside class="activity-alert" id="activity-alert" role="status" hidden></aside>
+        </section>
+      </div>`;
+
+    const form = $("#backend-scan-form");
+    const status = $("#backend-scan-status");
+    const savedScan = $("#saved-scan");
+    const button = form.querySelector("button");
+    const input = $("#fileInput");
+    const idle = status.innerHTML;
+
+    input.addEventListener("change", () => {
+      status.innerHTML = idle;
+      savedScan.hidden = true;
+      $("#activity-alert").hidden = true;
+    });
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (button.disabled) return;
+      const file = input.files[0];
+      savedScan.hidden = true;
+      $("#activity-alert").hidden = true;
+      if (!file || !/\.(txt|csv|pdf|docx|xlsx)$/i.test(file.name) || !file.size || file.size > 1048576) {
+        status.textContent = "Choose a non-empty TXT, CSV, PDF, DOCX, or XLSX file up to 1 MiB.";
+        return;
+      }
+      input.disabled = button.disabled = true;
+      status.textContent = "Scanning…";
+      try {
+        const query = new URLSearchParams({ filename: file.name });
+        const result = await api("/api/scans?" + query, {
+          method: "POST", data: file, authenticated: true,
+        });
+        renderRisk(status, result);
+        savedScan.href = "risk-analysis.html?" + new URLSearchParams({ scan: result.id });
+        savedScan.hidden = false;
+        await showActivityAlert(result.id);
+      } catch (error) {
+        status.textContent = error.message;
+      } finally {
+        input.disabled = button.disabled = false;
+      }
+    });
+  }
+
+  async function riskPage() {
+    $("#workspace-content").innerHTML = `
+      <header class="page-heading">
+        <div><h1>Risk Analysis</h1><p>See which findings contributed to the file’s score.</p></div>
+        <a class="button button-secondary" href="file-scan.html">Scan another file</a>
+      </header>
+      <div class="work-grid">
+        <section class="panel result-panel" aria-labelledby="result-title">
+          <div class="panel-heading"><h2 id="result-title">Risk assessment</h2></div>
+          <div id="backend-risk-result" role="status">Loading…</div>
+          <a class="button button-secondary result-action" id="scan-policy" hidden>Check transfer policy</a>
+          <aside class="activity-alert" id="activity-alert" role="status" hidden></aside>
+        </section>
+      </div>`;
+    const target = $("#backend-risk-result");
+    const id = new URLSearchParams(location.search).get("scan");
+    if (!id || !/^\d+$/.test(id)) {
+      target.textContent = "Scan a file and open its saved assessment to view it here.";
       return;
     }
     try {
-      const raw = sessionStorage.getItem(C.SESSION);
-      if (raw) session = JSON.parse(raw);
-    } catch (err) {}
-    if (!session || !["demo", "backend"].includes(session.mode)) {
-      setSession(null);
+      renderRisk(target, await api("/api/scans/" + id, { authenticated: true }));
+      const policyLink = $("#scan-policy");
+      policyLink.href = "transfer.html?" + new URLSearchParams({ scan: id });
+      policyLink.hidden = false;
+      await showActivityAlert(id);
+    } catch (error) {
+      target.textContent = error.message;
+    }
+  }
+
+  const scanDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+  function scanRows(items) {
+    return items.map((item) => `
+      <li><div><a href="risk-analysis.html?scan=${encodeURIComponent(item.id)}">${escapeHtml(item.filename)}</a>
+        <span>${escapeHtml(scanDate.format(new Date(item.created_at)))}</span></div>
+        <div class="row-risk"><span class="row-score">${escapeHtml(item.score)} / 100</span>${riskBadge(item.level)}</div></li>`).join("");
+  }
+
+  async function overviewPage() {
+    $("#workspace-content").innerHTML = `
+      <header class="page-heading">
+        <div><h1>Overview</h1><p>Your latest 20 completed scans.</p></div>
+        <a class="button button-primary" href="file-scan.html">Scan a file</a>
+      </header>
+      <dl class="metrics" aria-label="Recent scan summary">
+        <div class="metric"><dt>Completed scans</dt><dd id="scan-count">—</dd></div>
+        <div class="metric"><dt>High or Critical</dt><dd id="flagged-count">—</dd></div>
+        <div class="metric"><dt>Latest risk score</dt><dd id="latest-score">—</dd></div>
+      </dl>
+      <div class="work-grid">
+        <section class="panel" aria-labelledby="recent-title">
+          <div class="panel-heading"><h2 id="recent-title">Recent scans</h2>
+            <a class="text-link" href="scan-history.html">View history</a></div>
+          <p class="status" id="recent-status" role="status">Loading your scans…</p>
+          <ul class="findings history-list" id="recent-scans"></ul>
+        </section>
+        <section class="panel" aria-labelledby="risk-mix-title">
+          <div class="panel-heading"><h2 id="risk-mix-title">Risk distribution</h2></div>
+          <ul class="risk-mix" id="risk-mix"></ul>
+          <p class="help" id="risk-mix-empty">Risk levels appear after your first scan.</p>
+        </section>
+      </div>`;
+
+    const status = $("#recent-status");
+    try {
+      const { items } = await api("/api/scans", { authenticated: true });
+      $("#recent-scans").innerHTML = scanRows(items.slice(0, 5));
+      const counts = Object.fromEntries(riskLevels.map((level) => [level, 0]));
+      for (const item of items) counts[item.level]++;
+      $("#scan-count").textContent = items.length;
+      $("#flagged-count").textContent = counts.High + counts.Critical;
+      $("#latest-score").textContent = items.length ? `${items[0].score} / 100` : "—";
+      if (items.length) {
+        $("#risk-mix-empty").hidden = true;
+        $("#risk-mix").innerHTML = riskLevels.map((level) => `
+          <li class="${level.toLowerCase()}"><div><span>${level}</span><strong>${counts[level]}</strong></div>
+            <meter min="0" max="${items.length}" value="${counts[level]}" aria-label="${level} risk scans"></meter></li>`).join("");
+      }
+      status.textContent = items.length ? "" : "Your completed scans will appear here.";
+    } catch (error) {
+      $("#risk-mix-empty").textContent = "Risk distribution is unavailable.";
+      status.textContent = error.message;
+    }
+  }
+
+  function exportScanRows(items) {
+    const rows = [
+      ["Filename", "Scanned at (UTC)", "File risk score", "Risk level"],
+      ...items.map(({ filename, created_at, score, level }) => [
+        filename, new Date(created_at).toISOString(), score, level,
+      ]),
+    ];
+    const csv = rows.map((row) => row.map((value) => {
+      let cell = String(value);
+      if (/^[\s\uFEFF]*[=+@-]|^[\t\r\n]/.test(cell)) cell = "'" + cell;
+      return '"' + cell.replaceAll('"', '""') + '"';
+    }).join(",")).join("\r\n");
+    const url = URL.createObjectURL(new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "scan-history.csv";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async function historyPage() {
+    $("#workspace-content").innerHTML = `
+      <header class="page-heading">
+        <div><h1>Scan History</h1><p>Reopen and export your completed scans.</p></div>
+        <a class="button button-primary" href="file-scan.html">Scan a file</a>
+      </header>
+      <section class="panel" aria-label="Saved scans">
+        <p class="status" id="history-status" role="status">Loading your scans…</p>
+        <ul class="findings history-list" id="history-list"></ul>
+        <div class="history-actions">
+          <button class="button button-secondary" type="button" id="history-more" hidden>Load older scans</button>
+          <button class="button button-secondary" type="button" id="history-export" disabled>Export loaded scans as CSV</button>
+        </div>
+      </section>`;
+
+    const list = $("#history-list");
+    const more = $("#history-more");
+    const status = $("#history-status");
+    const exportButton = $("#history-export");
+    const loadedScans = [];
+    let cursor = null;
+
+    async function load() {
+      more.disabled = true;
+      status.textContent = "Loading your scans…";
+      try {
+        const query = cursor === null ? "" : "?" + new URLSearchParams({ before: cursor });
+        const { items, next_before } = await api("/api/scans" + query, { authenticated: true });
+        list.insertAdjacentHTML("beforeend", scanRows(items));
+        loadedScans.push(...items);
+        exportButton.disabled = loadedScans.length === 0;
+        cursor = next_before;
+        more.hidden = cursor === null;
+        status.textContent = list.childElementCount ? "" : "Your completed scans will appear here.";
+      } catch (error) {
+        status.textContent = error.message;
+        more.textContent = "Retry";
+        more.hidden = false;
+      } finally {
+        if (!status.textContent || more.hidden) more.textContent = "Load older scans";
+        more.disabled = false;
+      }
+    }
+
+    more.addEventListener("click", load);
+    exportButton.addEventListener("click", () => exportScanRows(loadedScans));
+    await load();
+  }
+
+  async function transferPage() {
+    $("#workspace-content").innerHTML = `
+      <header class="page-heading">
+        <div><h1>Transfer Policy</h1><p>Check the policy decision for a saved scan before sharing its file.</p></div>
+      </header>
+      <div class="work-grid">
+        <section class="panel" aria-labelledby="transfer-title">
+          <div class="panel-heading"><h2 id="transfer-title">Choose a scan</h2></div>
+          <form action="transfer.html" method="get">
+            <label class="field">Saved scan
+              <select name="scan" id="transfer-scan" required><option value="">Select a file</option></select>
+            </label>
+            <div class="actions">
+              <button class="button button-primary" id="check-policy" type="submit" disabled>Check policy</button>
+              <button class="button button-secondary" id="older-policy-scans" type="button" hidden>Load older scans</button>
+            </div>
+            <p class="status" id="transfer-options-status" role="status">Loading your scans…</p>
+          </form>
+          <p class="help transfer-scope">This check uses the saved risk score. File transfers happen outside this app.</p>
+        </section>
+        <section class="panel result-panel" aria-labelledby="decision-title">
+          <div class="panel-heading"><h2 id="decision-title">Policy decision</h2></div>
+          <div id="transfer-result" role="status"><p class="help">Choose a scan to see its policy decision.</p></div>
+          <a class="button button-secondary result-action" id="transfer-assessment" hidden>Open risk assessment</a>
+        </section>
+      </div>`;
+
+    const select = $("#transfer-scan");
+    const check = $("#check-policy");
+    const more = $("#older-policy-scans");
+    const status = $("#transfer-options-status");
+    const result = $("#transfer-result");
+    const requestedScan = new URLSearchParams(location.search).get("scan");
+    const knownIds = new Set();
+    let cursor = null;
+
+    function addOption(id, filename) {
+      if (knownIds.has(id)) return;
+      select.add(new Option(`${filename} (scan #${id})`, id));
+      knownIds.add(id);
+      if (id === requestedScan && !select.value) select.value = id;
+      check.disabled = !select.value;
+    }
+
+    async function loadScans() {
+      more.disabled = true;
+      status.textContent = "Loading your scans…";
+      try {
+        const query = cursor === null ? "" : "?" + new URLSearchParams({ before: cursor });
+        const { items, next_before } = await api("/api/scans" + query, { authenticated: true });
+        for (const scan of items) addOption(String(scan.id), scan.filename);
+        cursor = next_before;
+        more.hidden = cursor === null;
+        more.textContent = "Load older scans";
+        status.textContent = knownIds.size ? "" : "Scan a file first to check its policy.";
+      } catch (error) {
+        status.textContent = error.message;
+        more.textContent = "Retry loading scans";
+        more.hidden = false;
+      } finally {
+        more.disabled = false;
+      }
+    }
+
+    async function loadDecision() {
+      if (requestedScan === null) return;
+      if (!/^[1-9]\d*$/.test(requestedScan) || !Number.isSafeInteger(Number(requestedScan))) {
+        result.textContent = "Choose a valid saved scan to check its policy.";
+        return;
+      }
+      result.textContent = "Checking policy…";
+      try {
+        const decision = await api(`/api/scans/${requestedScan}/transfer-policy`, { authenticated: true });
+        const actions = {
+          allow: ["Allow", "The saved score is within the low-risk range."],
+          warn: ["Warn", "Review the findings before sharing this file."],
+          block: ["Block", "Keep the file from being shared under this policy."],
+        };
+        const [label, explanation] = actions[decision.action];
+        renderRisk(result, decision);
+        result.insertAdjacentHTML("afterbegin", `
+          <div class="policy-decision ${decision.action}"><strong>${label}</strong><p>${explanation}</p></div>`);
+        addOption(requestedScan, decision.filename);
+        const assessment = $("#transfer-assessment");
+        assessment.href = "risk-analysis.html?" + new URLSearchParams({ scan: requestedScan });
+        assessment.hidden = false;
+      } catch (error) {
+        result.textContent = error.message;
+      }
+    }
+
+    more.addEventListener("click", loadScans);
+    select.addEventListener("change", () => { check.disabled = !select.value; });
+    await Promise.all([loadScans(), loadDecision()]);
+  }
+
+  const reviewLabels = {
+    confirmed: "Confirmed", false_alarm: "False alarm", resolved: "Resolved",
+  };
+
+  function incidentCard(incident, updateSummary) {
+    const { id, filename, created_at, risk, review } = incident;
+    const card = document.createElement("article");
+    card.className = "panel incident";
+    card.innerHTML = `
+      <div class="incident-header">
+        <div><h2>${escapeHtml(filename)}</h2>
+          <p class="help">Scan #${escapeHtml(id)} · ${escapeHtml(scanDate.format(new Date(created_at)))}</p></div>
+        <div class="incident-tags">
+          <span class="row-score">${escapeHtml(risk.score)} / 100</span>${riskBadge(risk.level)}
+          <span class="review-state">${review ? escapeHtml(reviewLabels[review.status]) : "Needs review"}</span>
+        </div>
+      </div>
+      <details>
+        <summary>Review incident</summary>
+        <div class="incident-detail">
+          <section aria-label="Scan findings">${riskReasons(risk.reasons)}</section>
+          <form>
+            <label class="field">Review status
+              <select name="status" required>
+                <option value="" disabled ${review ? "" : "selected"}>Choose a status</option>
+                ${Object.entries(reviewLabels).map(([value, label]) =>
+                  `<option value="${value}" ${review?.status === value ? "selected" : ""}>${label}</option>`).join("")}
+              </select>
+            </label>
+            <label class="field">Review note (optional)
+              <textarea name="note" rows="3" maxlength="500"></textarea>
+            </label>
+            <button class="button button-primary" type="submit">Save review</button>
+            <p class="status" role="status"></p>
+          </form>
+        </div>
+      </details>`;
+
+    const form = card.querySelector("form");
+    form.elements.note.value = review?.note ?? "";
+    const button = form.querySelector("button");
+    const status = form.querySelector("[role=status]");
+    const fields = Array.from(form.elements);
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (button.disabled) return;
+      const data = Object.fromEntries(new FormData(form));
+      for (const field of fields) field.disabled = true;
+      status.textContent = "Saving review…";
+      try {
+        const saved = await api(`/api/admin/incidents/${id}/review`, { method: "POST", data, authenticated: true });
+        incident.review = saved;
+        card.querySelector(".review-state").textContent = reviewLabels[saved.status];
+        updateSummary();
+        status.textContent = "Review saved.";
+      } catch (error) {
+        status.textContent = error.message;
+      } finally {
+        for (const field of fields) field.disabled = false;
+      }
+    });
+    return card;
+  }
+
+  async function incidentsPage(isAdmin) {
+    $("#workspace-content").innerHTML = `
+      <header class="page-heading">
+        <div><h1>Admin Dashboard</h1><p>Review High and Critical scans across accounts.</p></div>
+      </header>
+      ${isAdmin ? `
+        <section aria-labelledby="admin-summary">
+          <h2 class="section-title" id="admin-summary">Latest 20 incidents</h2>
+          <dl class="metrics">
+            <div class="metric"><dt>Needs review</dt><dd id="needs-review-count">—</dd></div>
+            <div class="metric"><dt>Reviewed</dt><dd id="reviewed-count">—</dd></div>
+            <div class="metric"><dt>Critical</dt><dd id="critical-count">—</dd></div>
+          </dl>
+        </section>
+        <section aria-labelledby="review-queue">
+          <h2 class="section-title" id="review-queue">Review queue</h2>
+          <p class="status" id="incidents-status" role="status"></p>
+          <div class="incident-list" id="incident-list"></div>
+          <button class="button button-secondary result-action" id="incidents-more" type="button" hidden>Load older incidents</button>
+        </section>` : '<p class="status" role="status">Administrator access is required to review incidents.</p>'}`;
+
+    if (!isAdmin) return;
+
+    const status = $("#incidents-status");
+    const list = $("#incident-list");
+    const more = $("#incidents-more");
+    let cursor = null;
+    let recentIncidents = [];
+
+    function updateSummary() {
+      const reviewed = recentIncidents.filter((item) => item.review).length;
+      $("#needs-review-count").textContent = recentIncidents.length - reviewed;
+      $("#reviewed-count").textContent = reviewed;
+      $("#critical-count").textContent = recentIncidents.filter((item) => item.risk.level === "Critical").length;
+    }
+
+    async function load() {
+      more.disabled = true;
+      status.textContent = "Loading incidents…";
+      try {
+        const query = cursor === null ? "" : "?" + new URLSearchParams({ before: cursor });
+        const { items, next_before } = await api("/api/admin/incidents" + query, { authenticated: true });
+        if (cursor === null) {
+          recentIncidents = items;
+          updateSummary();
+        }
+        list.append(...items.map((item) => incidentCard(item, updateSummary)));
+        cursor = next_before;
+        more.hidden = cursor === null;
+        more.textContent = "Load older incidents";
+        status.textContent = list.childElementCount ? "" : "No High or Critical scans to review.";
+      } catch (error) {
+        status.textContent = error.message;
+        more.textContent = "Retry loading incidents";
+        more.hidden = false;
+      } finally {
+        more.disabled = false;
+      }
+    }
+
+    more.addEventListener("click", load);
+    await load();
+  }
+
+  async function boot() {
+    if (page === "login") {
+      const config = await api("/api/config");
+      loginPage(config.auth_provider === "supabase");
+      return;
+    }
+
+    try {
+      const session = JSON.parse(sessionStorage.getItem(sessionKey));
+      if (session?.mode === "backend" && typeof session.token === "string") token = session.token;
+    } catch {
+      clearSession();
+    }
+    if (!token) {
+      clearSession();
       location.replace("login.html");
       return;
     }
-    if (session.mode === "demo") {
-      const user = state.users.find(
-        (u) => u.id === session.id && ["EMP001", "ADMIN001"].includes(u.id),
-      );
-      if (!user) {
-        setSession(null);
-        location.replace("login.html");
-        return;
-      }
-      session = { id: user.id, name: user.name, role: user.role, mode: "demo" };
-    } else {
-      try {
-        const user = await api("/api/me", "GET", null, session.token);
-        session = {
-          id: "API-" + user.id,
-          name: user.username,
-          role: user.role,
-          mode: "backend",
-          token: session.token,
-        };
-        setSession(session);
-      } catch (err) {
-        setSession(null);
-        location.replace("login.html#backend");
-        return;
-      }
-    }
-    C.ensureUser(state, session);
-    save();
-    if (["dashboard", "incidents"].includes(page) && !isAdmin()) {
-      location.replace("employee.html");
-      return;
-    }
-    shell();
-  }
-  dialog.addEventListener("close", () => {
-    if (transferBusy) {
-      transferBusy = false;
-      if ($("#transfer-button")) $("#transfer-button").disabled = false;
-      toast("Warning cancelled. No simulated transfer was recorded.");
-    }
-  });
-  dialog.addEventListener("submit", (e) => {
-    if (e.target.id !== "review-form") return;
-    e.preventDefault();
-    if (!isAdmin()) return;
-    const f = new FormData(e.target);
-    try {
-      syncBeforeMutation();
-      C.review(
-        state,
-        reviewId,
-        f.get("feedback"),
-        f.get("note"),
-        f.get("status"),
-      );
-      save();
-      dialog.close();
-      shell();
-      toast("Feedback saved locally. Original scan decision is unchanged.");
-    } catch (err) {
-      $("#review-error").innerHTML =
-        `<div class="demo-notice error">${esc(err.message)}</div>`;
-    }
-  });
-  document.addEventListener("click", (e) => {
-    const anchor = e.target.closest("a");
-    if (anchor && (scanBusy || transferBusy || authBusy)) {
-      e.preventDefault();
-      toast("Wait for the current operation to finish.");
-      return;
-    }
-    const b = e.target.closest("button");
-    if (!b || b.disabled) return;
-    if (b.hasAttribute("data-close")) {
-      dialog.close();
-      return;
-    }
-    if (scanBusy || transferBusy || authBusy) {
-      if (b.id !== "confirm-transfer" && b.id !== "loginButton")
-        toast("Wait for the current operation to finish.");
-      return;
-    }
-    if (b.dataset.enter) {
-      const user = state.users.find(
-        (u) => u.id === (b.dataset.enter === "admin" ? "ADMIN001" : "EMP001"),
-      );
-      if (setSession({ ...user, mode: "demo" }))
-        location.href =
-          user.role === "admin" ? "dashboard.html" : "employee.html";
-      return;
-    }
-    if (b.dataset.review) {
-      reviewModal(b.dataset.review);
-      return;
-    }
-    const action = b.dataset.action;
-    if (action === "sample") {
-      $("#fileInput").value = "";
-      chooseFile({ name: C.SCENARIOS[scenario].filename, size: 8192 }, true);
-    }
-    if (action === "logout") {
-      setSession(null);
-      location.href = "login.html";
-    }
-    if (action === "refresh") {
-      syncBeforeMutation();
-      shell();
-      toast(
-        "Dashboard refreshed from shared records. No values were invented.",
-      );
-    }
-    if (action === "reset" && (page === "login" || isAdmin()))
-      confirmAction(
-        "Reset Demo Data?",
-        "Replace all local demo scans, reviews, activity, notifications, and fictional accounts with four safe sample scans. Backend accounts are not deleted. You will be logged out.",
-        () => {
-          recoveredState = false;
-          state = C.seed();
-          save();
-          setSession(null);
-          location.href = "login.html";
-        },
-      );
-    if (action === "clear" && isAdmin())
-      confirmAction(
-        "Clear Scan Records?",
-        "Remove local demo scans and their incidents, reviews, notifications, and activity. Fictional accounts and backend accounts remain.",
-        () => {
-          state.scans = [];
-          state.incidents = [];
-          state.activities = [];
-          state.notifications = [];
-          save();
-          shell();
-          toast("Local scan records cleared.");
-        },
-      );
-    if (action === "export" && isAdmin()) {
-      const blob = new Blob([C.csv(state)], { type: "text/csv;charset=utf-8" }),
-        url = URL.createObjectURL(blob),
-        a = document.createElement("a");
-      a.href = url;
-      a.download = "dlp-demo-report.csv";
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-      toast("Demo metadata CSV generated.");
-    }
-  });
-  window.addEventListener("hashchange", () => {
-    if (page === "employee" && session) shell();
-  });
-  window.addEventListener("storage", (e) => {
-    if (e.key !== C.KEY || scanBusy || transferBusy || authBusy) return;
-    try {
-      state = e.newValue ? C.restore(e.newValue) : C.seed();
-      if (dialog.open) dialog.close();
-      if (page === "login") loginPage();
-      else if (session) shell();
-      toast("Shared demo records updated from another tab.");
-    } catch (err) {
-      toast("Invalid saved data from another tab was ignored.");
-    }
-  });
-  boot()
-    .then(() => {
-      if (page === "login" && location.hash === "#backend") {
-        $("#backend-access").open = true;
-        $("#loginMessage").textContent =
-          "Your backend session ended or the server is unavailable. Sign in again, or choose demo entry.";
-      }
-    })
-    .catch((err) => {
-      app.innerHTML = `<main class="entry-wrap"><section class="login-card"><h1>Could not open workspace</h1><p>${esc(err.message)}</p><a href="login.html">Return to project entry</a></section></main>`;
+
+    const user = await api("/api/me", { authenticated: true });
+    const isAdmin = user.role === "admin";
+    const links = [
+      ["overview", "Overview", "▦"], ["file-scan", "File Scan", "＋"],
+      ["scan-history", "Scan History", "≡"], ["risk-analysis", "Risk Analysis", "◔"],
+      ["transfer", "Transfer Policy", "⇄"],
+    ];
+    if (isAdmin) links.push(["admin", "Admin Dashboard", "!"]);
+    const currentPage = page === "incidents" ? "admin" : page;
+    app.innerHTML = `
+      <div class="workspace-layout">
+        <header class="sidebar">
+          <a class="brand" href="overview.html"><span class="brand-mark" aria-hidden="true"></span> Data Protection</a>
+          <button class="button button-secondary workspace-menu" type="button" aria-controls="workspace-nav" aria-expanded="false">Menu</button>
+          <nav id="workspace-nav" class="workspace-nav" aria-label="Workspace">
+            ${links.map(([path, label, icon]) => `
+              <a href="${path}.html" ${path === currentPage ? 'aria-current="page"' : ""}>
+                <span class="nav-icon" aria-hidden="true">${icon}</span>${label}</a>`).join("")}
+          </nav>
+          <div class="account"><div><strong>${escapeHtml(user.username)}</strong>
+            <span>${isAdmin ? "Administrator" : "Employee"}</span></div>
+            <button type="button" class="button button-secondary" id="sign-out">Sign out</button></div>
+        </header>
+        <main id="content" class="workspace" tabindex="-1"><div id="workspace-content"></div></main>
+      </div>`;
+    const menu = $(".workspace-menu");
+    menu.addEventListener("click", () => {
+      menu.setAttribute("aria-expanded", String(menu.getAttribute("aria-expanded") === "false"));
     });
+    $("#sign-out").addEventListener("click", () => {
+      clearSession();
+      location.replace("login.html");
+    });
+
+    if (page === "risk-analysis") await riskPage();
+    else if (page === "scan-history") await historyPage();
+    else if (page === "overview") await overviewPage();
+    else if (page === "transfer") await transferPage();
+    else if (page === "admin" || page === "incidents") await incidentsPage(isAdmin);
+    else scanPage();
+  }
+
+  boot().catch((error) => {
+    app.innerHTML = `
+      <main id="content" class="entry">
+        <section class="panel auth-panel" role="alert">
+          <h1>Could not open the project</h1>
+          <p>${escapeHtml(error.message)}</p>
+          <a class="button button-primary" href="login.html">Return to sign in</a>
+        </section>
+      </main>`;
+  });
 })();

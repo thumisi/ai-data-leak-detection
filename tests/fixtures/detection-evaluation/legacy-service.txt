@@ -1,0 +1,3 @@
+Legacy label printer connector
+password = abc
+port = 9100

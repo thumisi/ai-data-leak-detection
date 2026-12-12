@@ -1,0 +1,1 @@
+{"courier":"Sample Dispatch","credentials":{"api_key":"parcel_F7m2Q9t4Z8v6"},"retries":3}

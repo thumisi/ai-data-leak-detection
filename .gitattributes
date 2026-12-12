@@ -1,0 +1,2 @@
+# Preserve the exact bytes recorded in the frozen evaluation manifest.
+tests/fixtures/detection-evaluation/* -text

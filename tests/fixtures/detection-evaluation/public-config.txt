@@ -1,0 +1,3 @@
+Public website settings
+public_api_key = catalog_public_2026
+This value is a public client identifier intended for publication.

@@ -1,0 +1,1 @@
+<configuration><service>warehouse</service><password>Workshop-Bridge-482!</password></configuration>

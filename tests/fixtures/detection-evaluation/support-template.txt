@@ -1,0 +1,3 @@
+Instructions for writing a support ticket
+Password: never include your password in a ticket.
+Token: omit this field from screenshots.

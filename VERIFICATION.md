@@ -1,4 +1,6 @@
-# Verification and completion record
+# Phase I verification archive
+
+This record documents the October prototype before the account-only TXT scanning workflow replaced it.
 
 Date: 26 October 2026. Reviewed against the team's uploaded project, starting at commit `70a33ab`.
 

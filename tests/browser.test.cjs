@@ -1,629 +1,120 @@
-/* End-to-end checks against a running local backend. Use a disposable database. */
+const assert = require("node:assert/strict");
 const { chromium } = require(process.env.DLP_PLAYWRIGHT || "playwright");
-const assert = require("node:assert/strict"),
-  fs = require("node:fs"),
-  path = require("node:path");
-(async () => {
-  const base = process.env.DLP_URL || "http://127.0.0.1:8000",
-    browser = await chromium.launch({ headless: true, channel: "chrome" }),
-    context = await browser.newContext({
-      viewport: { width: 1440, height: 1000 },
-    }),
-    page = await context.newPage();
-  const errors = [],
-    consoleErrors = [],
-    external = [];
-  page.on("pageerror", (e) => errors.push(e.message));
-  page.on("console", (m) => {
-    if (m.type() === "error" && !/401|422|favicon/.test(m.text()))
-      consoleErrors.push(m.text());
-  });
-  page.on("request", (r) => {
-    if (
-      !r.url().startsWith(base) &&
-      !r.url().startsWith("blob:") &&
-      !r.url().startsWith("file:")
-    )
-      external.push(r.url());
-  });
-  let count = 0;
-  const check = (condition, label) => {
-    assert.ok(condition, label);
-    count++;
-    console.log("PASS " + label);
-  };
-  const url = (file) => base + "/frontend/" + file;
-  const state = () =>
-    page.evaluate(() => JSON.parse(localStorage.getItem(DLP.KEY)));
-  const go = async (file) => {
-    await page.goto(url(file));
-    await page.waitForSelector(".agent-content");
-  };
-  const artifacts = path.join(__dirname, "artifacts");
-  fs.mkdirSync(artifacts, { recursive: true });
-  const capture = async (name) => {
-    await page.locator("#toast").evaluate((e) => (e.textContent = ""));
-    await page.screenshot({
-      path: path.join(artifacts, name + ".png"),
-      fullPage: true,
-    });
-  };
+
+async function verify() {
+  const base = process.env.DLP_URL || "http://127.0.0.1:8011";
+  const browser = await chromium.launch({ channel: "chrome" });
   try {
-    await page.goto(url("login.html"));
-    await page.evaluate(() => {
-      localStorage.clear();
-      sessionStorage.clear();
-    });
-    await page.reload();
-    await page.waitForSelector('[data-enter="employee"]');
-    check(
-      (await page.locator(".phase-label").innerText()) ===
-        "Phase I Prototype — Demo Data",
-      "persistent demo label",
-    );
-    await capture("login-desktop");
-    await page.locator('[data-enter="employee"]').click();
-    await page.waitForURL("**/employee.html");
-    check(
-      (await page.locator("h1").innerText()) === "Employee workspace",
-      "employee demo entry",
-    );
-    check(
-      (await page.locator('[data-count="Files scanned"]').innerText()) === "4",
-      "seed scan count",
-    );
-    check(
-      (await page.locator('[data-count="Blocked"]').innerText()) === "2",
-      "High and Critical counted together under Block",
-    );
-    check(
-      (await page.locator('nav a[href="incidents.html"]').count()) === 0,
-      "employee has no admin review navigation",
-    );
-    check(
-      !(await page.locator("body").innerText()).includes(
-        "Your device is secured and monitored",
-      ),
-      "unsupported monitoring claim removed",
-    );
-    await capture("employee-desktop");
-    for (const file of [
-      "employee.html#activity",
-      "employee.html#about",
-      "file-scan.html",
-      "risk-analysis.html",
-      "transfer.html",
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+
+    await page.goto(`${base}/frontend/employee.html`);
+    await page.waitForURL(/\/login\.html$/);
+    await page.locator("#loginForm").waitFor();
+    assert.equal(await page.getByRole("button", { name: /demo/i }).count(), 0);
+
+    const username = `scantest${Date.now()}`;
+    const password = "test-check-91";
+    await page.locator("#auth-mode").selectOption("register");
+    await page.getByLabel("Username").fill(username);
+    await page.getByLabel("Email").fill(`${username}@example.com`);
+    await page.getByLabel("Password", { exact: true }).fill(password);
+    await page.getByRole("button", { name: "Create account" }).click();
+    await page.getByText("Account created.", { exact: false }).waitFor();
+    await page.getByLabel("Password", { exact: true }).fill(password);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await page.waitForURL(/\/overview\.html$/);
+    await page.getByText("Your completed scans will appear here.").waitFor();
+    await page.getByRole("link", { name: "Scan a file", exact: true }).click();
+
+    const result = page.locator("#backend-scan-status");
+    for (const [contents, score] of [
+      ["Contact student@example.com", 5],
+      ["Team meeting on Monday", 0],
     ]) {
-      await go(file);
-      check(await page.locator("h1").isVisible(), "employee page " + file);
-    }
-    await go("dashboard.html");
-    await page.waitForURL("**/employee.html");
-    check(true, "direct admin dashboard access returns employee to workspace");
-    await go("incidents.html");
-    await page.waitForURL("**/employee.html");
-    check(true, "direct admin incident access returns employee to workspace");
-    await go("file-scan.html");
-    await page.locator("#scanButton").click();
-    check(
-      (await page.locator("#scanMessage").innerText()).includes("Choose"),
-      "missing-file validation",
-    );
-    await page
-      .locator("#fileInput")
-      .setInputFiles({
-        name: "bad.exe",
-        mimeType: "application/octet-stream",
-        buffer: Buffer.from("demo"),
+      await page.locator("#fileInput").setInputFiles({
+        name: "sample.txt", mimeType: "text/plain", buffer: Buffer.from(contents),
       });
-    check(
-      (await page.locator("#scanMessage").innerText()).includes("Choose TXT"),
-      "unsupported-file validation",
-    );
-    await page
-      .locator("#fileInput")
-      .setInputFiles({
-        name: "empty.txt",
-        mimeType: "text/plain",
-        buffer: Buffer.alloc(0),
+      await page.getByRole("button", { name: "Scan file", exact: true }).click();
+      await result.locator(`meter[value="${score}"]`).waitFor();
+    }
+
+    const activityAlert = page.locator("#activity-alert");
+    const scanButton = page.getByRole("button", { name: "Scan file", exact: true });
+    for (let count = 2; count < 10; count++) {
+      await scanButton.click();
+      await page.waitForFunction(() => !document.querySelector("#backend-scan-form button").disabled);
+      assert.equal(await activityAlert.isVisible(), count + 1 >= 10);
+    }
+    assert.match(await activityAlert.innerText(), /10 scans in the\s+5 minutes/);
+    assert.equal(await result.locator("meter").getAttribute("value"), "0");
+
+    await page.getByRole("link", { name: "View saved risk assessment" }).click();
+    await page.waitForURL(/\/risk-analysis\.html\?scan=\d+/);
+    await page.reload();
+    await page.locator('#backend-risk-result meter[value="0"]').waitFor();
+    await page.getByText("Unusual activity", { exact: true }).waitFor();
+    await page.getByRole("link", { name: "Check transfer policy" }).click();
+    await page.locator(".policy-decision.allow").waitFor();
+    assert.equal(await page.getByRole("link", { name: "Admin Dashboard" }).count(), 0);
+    await page.getByRole("link", { name: "File Scan", exact: true }).click();
+    await page.locator("#fileInput").setInputFiles({
+      name: "contacts.csv", mimeType: "text/csv", buffer: Buffer.from([
+        "Customer,Address", ...Array.from({ length: 5 }, (_, index) => `Person ${index},person${index}@example.com`),
+      ].join("\n")),
+    });
+    await scanButton.click();
+    await result.locator('meter[value="40"]').waitFor();
+    await page.getByRole("link", { name: "View saved risk assessment" }).click();
+    await page.getByRole("link", { name: "Check transfer policy" }).click();
+    await page.locator(".policy-decision.warn").waitFor();
+    for (const [contents, score, action] of [
+      ['password = <your-password>', 0, 'allow'],
+      ['password =\napi_key =\nregion = south', 0, 'allow'],
+      ['Authorization: Bearer browser-check-72!', 60, 'block'],
+      [Array.from({ length: 1000 }, (_, index) => `person${index}@example.com`).join('\n'), 60, 'block'],
+    ]) {
+      await page.getByRole("link", { name: "File Scan", exact: true }).click();
+      await page.locator("#fileInput").setInputFiles({
+        name: "detection-check.txt", mimeType: "text/plain", buffer: Buffer.from(contents),
       });
-    check(
-      (await page.locator("#scanMessage").innerText()).includes("non-empty"),
-      "empty-file validation",
-    );
-    const big = path.join(artifacts, "oversize.txt");
-    fs.closeSync(fs.openSync(big, "w"));
-    fs.truncateSync(big, 50 * 1024 * 1024 + 1);
-    await page.locator("#fileInput").setInputFiles(big);
-    check(
-      (await page.locator("#scanMessage").innerText()).includes("50 MB"),
-      "oversized-file validation",
-    );
-    fs.unlinkSync(big);
-    for (const [scenario, level, decision, score] of [
-      ["public", "Low", "Allow", 18],
-      ["internal", "Medium", "Warn", 47],
-      ["payroll", "High", "Block", 74],
-      ["credentials", "Critical", "Block", 94],
-    ]) {
-      await page.locator("#scenario").selectOption(scenario);
-      await page.locator('[data-action="sample"]').click();
-      await page.locator("#scanButton").click();
-      check(
-        await page.locator("#scanButton").isDisabled(),
-        "pending scan disabled " + scenario,
-      );
-      await page.waitForFunction(
-        () => !document.querySelector("#scanButton").disabled,
-      );
-      let text = await page.locator("#scanResults").innerText();
-      check(
-        text.includes(level) &&
-          text.includes(decision) &&
-          text.includes(String(score)),
-        "scenario score and decision " + scenario,
-      );
-      const s = await state(),
-        r = s.scans[0];
-      check(
-        r.scenario === scenario && r.score === score,
-        "scenario saved " + scenario,
-      );
+      await scanButton.click();
+      await result.locator(`meter[value="${score}"]`).waitFor();
+      await page.getByRole("link", { name: "View saved risk assessment" }).click();
+      await page.getByRole("link", { name: "Check transfer policy" }).click();
+      await page.locator(`.policy-decision.${action}`).waitFor();
     }
-    check((await state()).scans.length === 8, "exactly four additional scans");
-    await capture("scan-desktop");
-    const critical = (await state()).scans[0];
-    await page
-      .locator("#scanResults a")
-      .filter({ hasText: "View Risk Analysis" })
-      .click();
-    check(
-      (await page.locator(".score-number").innerText()).includes("94"),
-      "risk page preserves selected scan score",
-    );
-    check(
-      (await page.locator(".agent-content").innerText()).includes(
-        "Rounded weighted sum = 94",
-      ),
-      "weighted calculation matches record",
-    );
-    check(
-      (await page.locator(".agent-content").innerText()).includes("81–100"),
-      "Critical boundary visible",
-    );
-    await page
-      .locator("#risk-scan")
-      .selectOption(
-        (await state()).scans.find((r) => r.scenario === "payroll").id,
-      );
-    check(
-      (await page.locator(".score-number").innerText()).includes("74"),
-      "saved scan selector changes selected record",
-    );
-    await page.locator("#search").fill("payroll");
-    check(
-      (await page.locator("#history-results tbody tr").count()) === 2,
-      "scan history filename search",
-    );
-    await page.locator("#search").fill("");
-    await page.locator("#risk-filter").selectOption("Critical");
-    check(
-      (await page.locator("#history-results tbody tr").count()) === 2,
-      "scan history risk filter",
-    );
-    await page.locator("#risk-filter").selectOption("All risks");
-    await page.locator("#decision-filter").selectOption("Allow");
-    check(
-      (await page.locator("#history-results tbody tr").count()) === 2,
-      "scan history decision filter",
-    );
-    await page.locator("#sort").selectOption("Oldest first");
-    check(
-      (
-        await page.locator("#history-results tbody tr").first().innerText()
-      ).includes("public_notes"),
-      "scan history oldest first",
-    );
-    await page.locator("#search").fill("no record matches");
-    check(
-      (await page.locator("#history-results").innerText()).includes(
-        "No scan records",
-      ),
-      "history empty state",
-    );
-    await go("file-scan.html");
-    await page.locator("#dropzone").evaluate((el) => {
-      const data = new DataTransfer();
-      data.items.add(
-        new File(["demo"], "<img src=x onerror=alert(1)>.txt", {
-          type: "text/plain",
-        }),
-      );
-      el.dispatchEvent(
-        new DragEvent("drop", { bubbles: true, dataTransfer: data }),
-      );
+    await page.goto(`${base}/frontend/admin.html`);
+    await page.getByText("Administrator access is required to review incidents.").waitFor();
+
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.getByRole("button", { name: "Menu" }).click();
+    await page.getByRole("link", { name: "File Scan", exact: true }).click();
+    await page.locator("#fileInput").setInputFiles({
+      name: "review.txt", mimeType: "text/plain", buffer: Buffer.from('{"password": "fictional-example"}'),
     });
-    check(
-      (await page.locator("#selectedFile").innerText()).includes("<img"),
-      "drag and drop metadata",
-    );
-    check(
-      (await page.locator("#selectedFile img").count()) === 0,
-      "filename is rendered safely",
-    );
-    await page.locator("#scanButton").click();
-    await page.waitForFunction(
-      () => !document.querySelector("#scanButton").disabled,
-    );
-    const stored = await state();
-    check(!("contents" in stored.scans[0]), "no file contents saved");
-    await go("transfer.html");
-    let s = await state(),
-      record = (key) => s.scans.find((r) => r.scenario === key);
-    await page.locator("#transfer-scan").selectOption(record("public").id);
-    await page.locator("#transfer-button").click();
-    check(
-      (await page.locator("#transfer-result").innerText()).includes(
-        "completed",
-      ),
-      "Allow simulated transfer",
-    );
-    check(
-      await page.locator("#transfer-button").isDisabled(),
-      "completed transfer cannot be double-clicked",
-    );
-    await page.locator("#transfer-scan").selectOption(record("internal").id);
-    let acts = (await state()).activities.length;
-    await page.locator("#transfer-button").click();
-    check(
-      await page.locator("dialog").isVisible(),
-      "Warn opens explicit confirmation",
-    );
-    await page.locator("dialog [data-close]").click();
-    await page.waitForFunction(
-      () => !document.querySelector("#transfer-button").disabled,
-    );
-    check(
-      (await state()).activities.length === acts,
-      "Warn cancel records no transfer",
-    );
-    await page.locator("#transfer-button").click();
-    await page.locator("#confirm-transfer").click();
-    check(
-      (await page.locator("#transfer-result").innerText()).includes(
-        "completed",
-      ),
-      "Warn confirmed transfer",
-    );
-    await page.locator("#transfer-scan").selectOption(record("payroll").id);
-    await page.locator("#transfer-button").click();
-    check(
-      (await page.locator("#transfer-result").innerText()).includes("blocked"),
-      "High simulated block",
-    );
-    await page.locator("#transfer-result a").click();
-    check(
-      (await page.locator("h1").innerText()) === "Blocked transfer explanation",
-      "previously empty blocked page now works",
-    );
-    check(
-      (await page.locator(".score-number").innerText()).includes("74"),
-      "blocked page uses original scan",
-    );
-    await go("transfer.html");
-    await page.locator("#transfer-scan").selectOption(record("credentials").id);
-    const alerts = (await state()).notifications.length;
-    await page.locator("#transfer-button").click();
-    check(
-      (await page.locator("#transfer-result").innerText()).includes("blocked"),
-      "Critical block",
-    );
-    check(
-      (await state()).notifications.length === alerts + 1,
-      "Critical administrator notification",
-    );
-    check((await state()).scans.length === 9, "transfer attempts add no scans");
-    await go("employee.html#activity");
-    check(
-      (await page.locator(".agent-content").innerText()).includes(
-        "Warning confirmed",
-      ),
-      "activity records confirmed warning",
-    );
-    check(
-      (await page.locator(".agent-content").innerText()).includes(
-        "Simulated transfer blocked",
-      ),
-      "activity records blocked attempts",
-    );
-    await page.reload();
-    await page.waitForSelector(".agent-content");
-    check(
-      (await state()).scans.length === 9,
-      "state and active demo role survive refresh",
-    );
-    await page.locator('[data-action="logout"]').click();
-    await page.waitForURL("**/login.html");
-    check(
-      (await page.evaluate(() => sessionStorage.getItem(DLP.SESSION))) === null,
-      "logout clears demo session",
-    );
-    await page.locator('[data-enter="admin"]').click();
-    await page.waitForURL("**/dashboard.html");
-    check(
-      (await page.locator('[data-count="Files scanned"]').innerText()) === "9",
-      "admin sees same shared scan total",
-    );
-    check(
-      (await page.locator('[data-count="Allowed"]').innerText()) === "3",
-      "admin Allow total consistent",
-    );
-    check(
-      (await page.locator('[data-count="Warnings"]').innerText()) === "2",
-      "admin Warn total consistent",
-    );
-    check(
-      (await page.locator('[data-count="Blocked"]').innerText()) === "4",
-      "admin Block total consistent",
-    );
-    await capture("admin-desktop");
-    await page.locator('[data-action="refresh"]').click();
-    check(
-      (await page.locator('[data-count="Files scanned"]').innerText()) === "9",
-      "Refresh Records does not invent counts",
-    );
-    await go("incidents.html");
-    check(
-      (await page.locator("#incident-results tbody tr").count()) === 6,
-      "one incident per non-Low scan",
-    );
-    await page.locator("#search").fill("payroll");
-    check(
-      (await page.locator("#incident-results tbody tr").count()) === 2,
-      "incident search",
-    );
-    await page.locator("#risk-filter").selectOption("High");
-    check(
-      (await page.locator("#incident-results tbody tr").count()) === 2,
-      "incident risk filter",
-    );
-    const incidentId = await page
-      .locator("[data-review]")
-      .first()
-      .getAttribute("data-review");
-    await page.locator("[data-review]").first().click();
-    check(
-      (await page.locator("dialog").innerText()).includes("74"),
-      "incident details match original scan score",
-    );
-    await page.locator('dialog [name="feedback"]').selectOption("False alarm");
-    await page.locator('dialog [name="status"]').selectOption("Resolved");
-    await page
-      .locator('dialog [name="note"]')
-      .fill('=Fictional review, "quoted"\nsecond line');
-    await page.locator("#review-form .primary-btn").click();
-    s = await state();
-    check(
-      s.incidents.find((i) => i.id === incidentId).status === "Resolved",
-      "incident status saved",
-    );
-    check(
-      s.incidents.find((i) => i.id === incidentId).feedback === "False alarm",
-      "review classification saved",
-    );
-    check(
-      s.scans.find(
-        (r) => r.id === s.incidents.find((i) => i.id === incidentId).scanId,
-      ).score === 74,
-      "feedback does not change original decision",
-    );
-    await page.reload();
-    await page.waitForSelector("#feedback-filter");
-    await page.locator("#feedback-filter").selectOption("False alarm");
-    check(
-      (await page.locator("#incident-results tbody tr").count()) === 1,
-      "feedback survives refresh",
-    );
-    await page.locator("#status-filter").selectOption("Open");
-    check(
-      (await page.locator("#incident-results").innerText()).includes(
-        "No matching",
-      ),
-      "combined status/review empty state",
-    );
-    await capture("incidents-desktop");
-    await page.evaluate(() => {
-      const original = URL.createObjectURL;
-      URL.createObjectURL = (blob) => {
-        window.__csvBlob = blob;
-        return original(blob);
-      };
-      HTMLAnchorElement.prototype.click = function () {
-        window.__csvName = this.download;
-      };
-    });
-    await page.locator('[data-action="export"]').click();
-    let csv = await page.evaluate(() => window.__csvBlob.text());
-    check(
-      (await page.evaluate(() => window.__csvName)) === "dlp-demo-report.csv",
-      "CSV download filename",
-    );
-    check(
-      csv.includes('"\'=Fictional review, ""quoted""\nsecond line"'),
-      "CSV quotes and neutralizes review formula",
-    );
-    check(
-      !csv.includes("DEMO-KEY") && !csv.includes("DEMO-****"),
-      "CSV excludes sensitive scenario findings",
-    );
-    await page.setViewportSize({ width: 390, height: 844 });
-    for (const file of [
-      "employee.html",
-      "employee.html#activity",
-      "dashboard.html",
-      "file-scan.html",
-      "risk-analysis.html",
-      "incidents.html",
-      "transfer.html",
-    ]) {
-      await go(file);
-      check(
-        await page.evaluate(
-          () => document.documentElement.scrollWidth <= innerWidth,
-        ),
-        "mobile no page overflow " + file,
-      );
-    }
-    await capture("incidents-mobile");
-    await go("file-scan.html");
-    await capture("scan-mobile");
-    await page.setViewportSize({ width: 1440, height: 1000 });
-    await go("dashboard.html");
-    await page.locator('[data-action="clear"]').click();
-    await page.locator("dialog [data-close]").click();
-    check(
-      (await state()).scans.length === 9,
-      "clear cancellation preserves records",
-    );
-    await page.locator('[data-action="clear"]').click();
-    await page.locator("#confirm-action").click();
-    check((await state()).scans.length === 0, "clear removes records");
-    check(
-      (await state()).incidents.length === 0 &&
-        (await state()).activities.length === 0 &&
-        (await state()).notifications.length === 0,
-      "clear removes dependent records",
-    );
-    await page.reload();
-    await page.waitForSelector(".agent-content");
-    check(
-      (await page.locator('[data-count="Files scanned"]').innerText()) === "0",
-      "empty totals survive refresh",
-    );
-    await page.locator('[data-action="reset"]').click();
-    await page.locator("#confirm-action").click();
-    await page.waitForURL("**/login.html");
-    check(
-      (await state()).scans.length === 4,
-      "reset restores four sample scans",
-    );
-    check(
-      (await page.evaluate(() => sessionStorage.getItem(DLP.SESSION))) === null,
-      "reset logs out",
-    );
-    // Real backend registration and sign-in, using fictional disposable test accounts.
-    await page.locator("summary").click();
-    await page.locator("#auth-mode").selectOption("Register");
-    const username = "browser_" + Date.now();
-    await page.locator("#employeeId").fill(username);
-    await page.locator("#email").fill(username + "@example.com");
-    await page.locator("#password").fill("FictionalDemo!123");
-    await page.locator("#loginButton").click();
-    await page.waitForFunction(() =>
-      document
-        .querySelector("#loginMessage")
-        .textContent.includes("Account created"),
-    );
-    check(true, "browser registration reaches real backend");
-    check(
-      (await page.locator("#password").inputValue()) === "",
-      "registration clears password field",
-    );
-    await page.locator("#password").fill("WrongDemo!123");
-    await page.locator("#loginButton").click();
-    await page.waitForFunction(() =>
-      document
-        .querySelector("#loginMessage")
-        .textContent.includes("Invalid username"),
-    );
-    check(true, "real backend rejects wrong password");
-    await page.locator("#password").fill("FictionalDemo!123");
-    await page.locator("#loginButton").click();
-    await page.waitForURL("**/employee.html");
-    check(
-      (await page.locator(".agent-header").innerText()).includes(username),
-      "real backend login displays returned identity",
-    );
-    check(
-      (await page.locator('[data-count="Files scanned"]').innerText()) === "0",
-      "new backend employee has no other employee scans",
-    );
-    check(
-      (await page.evaluate(
-        () => JSON.parse(sessionStorage.getItem(DLP.SESSION)).mode,
-      )) === "backend",
-      "real backend session marked separately from demo",
-    );
-    check(
-      !(await page.evaluate(() => localStorage.getItem(DLP.KEY))).includes(
-        "FictionalDemo!123",
-      ),
-      "password never stored in demo metadata",
-    );
-    await page.reload();
-    await page.waitForSelector(".agent-content");
-    check(
-      (await page.locator(".agent-header").innerText()).includes(username),
-      "backend session revalidated after refresh",
-    );
-    await go("file-scan.html");
-    await page.locator("#scenario").selectOption("payroll");
-    await page.locator('[data-action="sample"]').click();
-    await page.locator("#scanButton").click();
-    await page.waitForFunction(
-      () => !document.querySelector("#scanButton").disabled,
-    );
-    check(
-      (await state()).scans[0].userId.startsWith("API-"),
-      "backend-signed-in user can run a linked fictional scan",
-    );
-    await page.evaluate(() => {
-      const s = JSON.parse(sessionStorage.getItem(DLP.SESSION));
-      s.token = "tampered-token";
-      sessionStorage.setItem(DLP.SESSION, JSON.stringify(s));
-    });
-    await page.reload();
-    await page.waitForURL("**/login.html#backend");
-    check(
-      (await page.locator("#loginMessage").innerText()) !== "",
-      "invalid backend session returns to sign-in with explanation",
-    );
-    await page.evaluate(() => localStorage.setItem(DLP.KEY, "{invalid"));
-    await page.reload();
-    await page.waitForSelector("#storage-warning .warning");
-    check(
-      (await page.locator("#storage-warning").innerText()).includes(
-        "could not be read",
-      ),
-      "malformed state recovery notice",
-    );
-    await page.locator('[data-action="reset"]').click();
-    await page.locator("#confirm-action").click();
-    await page.waitForSelector('[data-enter="employee"]');
-    check(
-      errors.length === 0,
-      "no JavaScript runtime errors: " + errors.join("; "),
-    );
-    check(
-      consoleErrors.length === 0,
-      "no unexpected browser console errors: " + consoleErrors.join("; "),
-    );
-    check(external.length === 0, "no external services contacted");
-    fs.writeFileSync(
-      path.join(artifacts, "browser-results.txt"),
-      count +
-        " checks passed in Chrome " +
-        browser.version() +
-        ".\nReal local backend used with a disposable database. CSV Blob/filename verified; native save-to-disk is not automated.\nNo unexpected console or JavaScript runtime errors. No external requests.\n",
-    );
-    console.log("Completed " + count + " browser checks.");
-  } catch (err) {
-    await capture("failure");
-    throw err;
+    await page.getByRole("button", { name: "Scan file", exact: true }).click();
+    await result.locator('meter[value="60"]').waitFor();
+    await page.getByRole("link", { name: "View saved risk assessment" }).click();
+    await page.getByRole("link", { name: "Check transfer policy" }).click();
+    await page.locator(".policy-decision.block").waitFor();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await page.waitForURL(/\/login\.html$/);
+    await page.locator("#loginForm").waitFor();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.goto(`${base}/frontend/file-scan.html`);
+    await page.waitForURL(/\/login\.html$/);
+
+    assert.deepEqual(errors, []);
+    console.log("Passed: account access, real scans, activity alert at scan 10, saved assessments, Allow, Warn, and Block checks, employee admin denial, mobile navigation, and sign-out.");
   } finally {
     await browser.close();
   }
-})().catch((err) => {
-  console.error(err);
-  process.exit(1);
+}
+
+verify().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
 });

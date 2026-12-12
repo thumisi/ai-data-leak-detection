@@ -1,0 +1,4 @@
+Initial connector setup
+password =
+api_key =
+region = south

@@ -1,0 +1,4 @@
+Internal handover
+The integration uses:
+client_secret: "HarbourDesk-72!"
+Store it in the approved vault.
