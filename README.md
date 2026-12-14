@@ -56,7 +56,7 @@ with SessionLocal.begin() as db:
 '@ | .\.venv\Scripts\python.exe - your-admin-username
 ```
 
-Sign in with that account to open Admin Dashboard. For cloud accounts, see the [Supabase setup](SUPABASE.md).
+Open **Admin Sign In** from the regular sign-in page or visit `/admin/login` directly. Sign in with your administrator account to open the Admin Dashboard. For cloud accounts, see the [Supabase setup](SUPABASE.md).
 
 Local development uses SQLite at `backend/data_leak.db`. For shared accounts and scan storage, see [Supabase setup](SUPABASE.md). The API documentation is available at [port 8011](http://127.0.0.1:8011/docs).
 

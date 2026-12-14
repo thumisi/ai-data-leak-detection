@@ -121,6 +121,7 @@ def test_health_and_frontend_are_served_together(client):
     assert 'data-page="overview"' in client.get('/frontend/employee.html').text
     assert 'data-page="transfer"' in client.get('/frontend/blocked.html').text
     assert 'data-page="admin"' in client.get('/frontend/admin.html').text
+    assert 'data-page="admin-login"' in client.get('/admin/login').text
 
 
 def test_cors_is_limited_to_local_development_origins(client):
@@ -133,8 +134,49 @@ def test_cors_is_limited_to_local_development_origins(client):
 
 PUBLIC_API = {
     ('GET', '/api/config'), ('POST', '/api/register'), ('POST', '/api/login'),
-    ('POST', '/api/auth/signup'), ('POST', '/api/auth/signin'),
+    ('POST', '/api/auth/signup'), ('POST', '/api/auth/signin'), ('POST', '/api/admin/login'),
 }
+
+
+def test_separate_admin_login_uses_database_role(client):
+    account = {**ACCOUNT, 'username': 'reviewer', 'email': 'reviewer@example.com'}
+    assert client.post('/api/register', json=account).status_code == 201
+    login = {'username': account['username'], 'password': account['password']}
+    denied = client.post('/api/admin/login', json={**login, 'role': 'admin'})
+    assert denied.status_code == 403
+    assert 'access_token' not in denied.json()
+    assert client.post('/api/login', json=login).status_code == 200
+
+    with client.test_sessions.begin() as db:
+        db.query(models.User).filter_by(username=account['username']).one().role = 'admin'
+    assert client.post('/api/admin/login', json={**login, 'password': 'wrong'}).status_code == 401
+    accepted = client.post('/api/admin/login', json=login)
+    assert accepted.status_code == 200
+    headers = {'Authorization': 'Bearer ' + accepted.json()['access_token']}
+    assert client.get('/api/admin/incidents', headers=headers).status_code == 200
+
+
+def test_separate_supabase_admin_login_checks_verified_app_metadata(client, monkeypatch):
+    monkeypatch.setattr(main, 'USE_SUPABASE', True)
+    metadata = {}
+
+    def request(path, *, data=None, token=None):
+        if path == '/auth/v1/token?grant_type=password':
+            assert data == {'email': ACCOUNT['email'], 'password': ACCOUNT['password']}
+            return {'access_token': 'test-token'}
+        assert path == '/auth/v1/user' and token == 'test-token'
+        return {'id': '00000000-0000-4000-8000-000000000001', 'email': ACCOUNT['email'],
+                'user_metadata': {'dlp_role': 'admin'}, 'app_metadata': metadata}
+
+    monkeypatch.setattr(main.supabase_backend, 'request', request)
+    credentials = {'email': ACCOUNT['email'], 'password': ACCOUNT['password']}
+    denied = client.post('/api/admin/login', json=credentials)
+    assert denied.status_code == 403
+    assert 'access_token' not in denied.json()
+    metadata['dlp_role'] = 'admin'
+    assert client.post('/api/admin/login', json=credentials).json() == {
+        'access_token': 'test-token', 'token_type': 'bearer',
+    }
 
 
 @pytest.mark.parametrize('use_supabase', [False, True])

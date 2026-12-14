@@ -3,6 +3,8 @@
   const $ = (selector) => document.querySelector(selector);
   const app = $("#app");
   const page = document.body.dataset.page;
+  const adminArea = page === "admin" || page === "incidents" || page === "admin-login";
+  const signInPath = adminArea ? "admin-login.html" : "login.html";
   const sessionKey = "team-dlp-session-v1";
   const themeKey = "team-dlp-theme";
   const themes = ["dark", "slate", "light"];
@@ -64,7 +66,7 @@
       const detail = result?.detail;
       if (authenticated && response.status === 401) {
         clearSession();
-        location.replace("login.html#backend");
+        location.replace(signInPath + "#backend");
       }
       throw new Error(typeof detail === "string" ? detail
         : Array.isArray(detail) ? detail.map((item) => item.msg).join(" ")
@@ -83,7 +85,8 @@
     }
   }
 
-  function loginPage(cloud) {
+  function loginPage(cloud, adminOnly) {
+    const title = adminOnly ? "Admin Sign In" : "Sign in";
     app.innerHTML = `
       <main class="entry" id="content">
         <section class="intro">
@@ -98,11 +101,11 @@
         </section>
 
         <section class="panel auth-panel" aria-labelledby="auth-title">
-          <div class="panel-heading"><h2 id="auth-title">Sign in</h2>${appearanceControl()}</div>
+          <div class="panel-heading"><h2 id="auth-title">${title}</h2>${appearanceControl()}</div>
           <form id="loginForm">
-            <label class="field">Action
+            ${adminOnly ? "" : `<label class="field">Action
               <select id="auth-mode"><option value="signin">Sign in</option><option value="register">Register</option></select>
-            </label>
+            </label>`}
             <label class="field" id="username-field">Username
               <input id="employeeId" name="username" minlength="3" maxlength="100" pattern="[A-Za-z0-9_.\\-]+" autocomplete="username">
             </label>
@@ -116,6 +119,10 @@
             <button type="submit" class="button button-primary" id="loginButton">Sign in</button>
             <p class="status" id="loginMessage" role="status"></p>
           </form>
+          <div class="auth-links">
+            ${adminOnly ? '<a class="text-link" href="login.html">Employee Sign In</a>'
+              : '<a class="text-link" href="admin-login.html">Admin Sign In</a>'}
+          </div>
         </section>
       </main>`;
 
@@ -127,7 +134,7 @@
     const status = $("#loginMessage");
 
     function updateForm() {
-      const register = mode.value === "register";
+      const register = mode?.value === "register";
       username.required = !cloud || register;
       email.required = cloud || register;
       $("#username-field").hidden = !username.required;
@@ -135,21 +142,22 @@
       password.minLength = register ? 6 : 1;
       password.autocomplete = register ? "new-password" : "current-password";
       $("#password-help").hidden = !register;
-      $("#auth-title").textContent = register ? "Create an account" : "Sign in";
+      $("#auth-title").textContent = register ? "Create an account" : title;
       button.textContent = register ? "Create account" : "Sign in";
       status.textContent = "";
     }
 
-    mode.addEventListener("change", updateForm);
+    mode?.addEventListener("change", updateForm);
     updateForm();
     if (location.hash === "#backend") status.textContent = "Your session ended. Sign in again to continue.";
 
     $("#loginForm").addEventListener("submit", async (event) => {
       event.preventDefault();
       if (button.disabled) return;
-      const register = mode.value === "register";
+      const register = mode?.value === "register";
       const values = { username: username.value.trim(), email: email.value.trim(), password: password.value };
-      mode.disabled = button.disabled = true;
+      if (mode) mode.disabled = true;
+      button.disabled = true;
       status.textContent = register ? "Creating account…" : "Signing in…";
       try {
         if (new TextEncoder().encode(values.password).length > 72) {
@@ -167,18 +175,20 @@
         } else {
           const data = cloud ? { email: values.email, password: values.password }
             : { username: values.username, password: values.password };
-          const result = await api(cloud ? "/api/auth/signin" : "/api/login", { method: "POST", data });
+          const endpoint = adminOnly ? "/api/admin/login" : cloud ? "/api/auth/signin" : "/api/login";
+          const result = await api(endpoint, { method: "POST", data });
           try {
             sessionStorage.setItem(sessionKey, JSON.stringify({ mode: "backend", token: result.access_token }));
           } catch {
             throw new Error("Allow browser session storage to sign in.");
           }
-          location.assign("overview.html");
+          location.assign(adminOnly ? "admin.html" : "overview.html");
         }
       } catch (error) {
         status.textContent = error.message;
       } finally {
-        mode.disabled = button.disabled = false;
+        if (mode) mode.disabled = false;
+        button.disabled = false;
       }
     });
   }
@@ -659,7 +669,8 @@
           <p class="status" id="incidents-status" role="status"></p>
           <div class="incident-list" id="incident-list"></div>
           <button class="button button-secondary result-action" id="incidents-more" type="button" hidden>Load older incidents</button>
-        </section>` : '<p class="status" role="status">Administrator access is required to review incidents.</p>'}`;
+        </section>` : `<p class="status" role="status">Administrator access is required to review incidents.</p>
+        <a class="button button-secondary result-action" href="admin-login.html">Admin Sign In</a>`}`;
 
     if (!isAdmin) return;
 
@@ -705,9 +716,9 @@
   }
 
   async function boot() {
-    if (page === "login") {
+    if (page === "login" || page === "admin-login") {
       const config = await api("/api/config");
-      loginPage(config.auth_provider === "supabase");
+      loginPage(config.auth_provider === "supabase", page === "admin-login");
       return;
     }
 
@@ -719,7 +730,7 @@
     }
     if (!token) {
       clearSession();
-      location.replace("login.html");
+      location.replace(signInPath);
       return;
     }
 
@@ -753,7 +764,7 @@
     });
     $("#sign-out").addEventListener("click", () => {
       clearSession();
-      location.replace("login.html");
+      location.replace(isAdmin ? signInPath : "login.html");
     });
 
     if (page === "risk-analysis") await riskPage();
@@ -770,7 +781,7 @@
         <section class="panel auth-panel" role="alert">
           <h1>Could not open the project</h1>
           <p>${escapeHtml(error.message)}</p>
-          <a class="button button-primary" href="login.html">Return to sign in</a>
+          <a class="button button-primary" href="${signInPath}">Return to sign in</a>
         </section>
       </main>`;
   });

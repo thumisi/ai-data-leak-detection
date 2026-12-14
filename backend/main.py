@@ -87,10 +87,13 @@ def get_current_user(credentials: HTTPAuthorizationCredentials | None = Depends(
     return user
 
 
-def require_admin(user=Depends(get_current_user)):
-    role = user["role"] if USE_SUPABASE else user.role
+def check_admin_role(role: str):
     if role != "admin":
         raise HTTPException(403, "Administrator access is required.")
+
+
+def require_admin(user=Depends(get_current_user)):
+    check_admin_role(user["role"] if USE_SUPABASE else user.role)
     return user
 
 
@@ -103,6 +106,11 @@ admin_api = APIRouter(prefix="/admin", dependencies=[Depends(require_admin)])
 @app.get("/app", include_in_schema=False)
 def open_app():
     return RedirectResponse("/frontend/login.html")
+
+
+@app.get("/admin/login", include_in_schema=False)
+def open_admin_login():
+    return RedirectResponse("/frontend/admin-login.html")
 
 
 @app.get("/frontend/employee.html", include_in_schema=False)
@@ -141,10 +149,14 @@ def cloud_signup(user: schemas.CloudRegistration):
 def cloud_signin(user: schemas.CloudLogin):
     if not USE_SUPABASE:
         raise HTTPException(404, "Supabase is not configured.")
+    return {"access_token": cloud_access_token(user), "token_type": "bearer"}
+
+
+def cloud_access_token(user: schemas.CloudLogin):
     session = supabase_backend.request("/auth/v1/token?grant_type=password", data={
         "email": str(user.email), "password": user.password,
     })
-    return {"access_token": session["access_token"], "token_type": "bearer"}
+    return session["access_token"]
 
 
 @app.post("/api/register", response_model=schemas.RegistrationResponse, status_code=201)
@@ -165,11 +177,32 @@ def register_user(user: schemas.UserRegister, db: Session = Depends(get_db)):
 def login_user(user: schemas.UserLogin, db: Session = Depends(get_db)):
     if USE_SUPABASE:
         raise HTTPException(404, "Sign in with your email.")
+    account = verify_local_login(user, db)
+    token = auth.create_access_token({"sub": str(account.id), "role": account.role})
+    return {"message": "Login successful", "access_token": token, "token_type": "bearer", "username": account.username, "role": account.role}
+
+
+def verify_local_login(user: schemas.UserLogin, db: Session):
     account = db.query(models.User).filter(models.User.username == user.username).first()
     if not auth.verify_password(user.password, account.password if account else None):
         raise HTTPException(status_code=401, detail="Invalid username or password")
-    token = auth.create_access_token({"sub": str(account.id), "role": account.role})
-    return {"message": "Login successful", "access_token": token, "token_type": "bearer", "username": account.username, "role": account.role}
+    return account
+
+
+@app.post("/api/admin/login")
+def admin_login(user: schemas.CloudLogin | schemas.UserLogin, db: Session = Depends(get_db)):
+    if USE_SUPABASE:
+        if not isinstance(user, schemas.CloudLogin):
+            raise HTTPException(422, "Sign in with your administrator email.")
+        token = cloud_access_token(user)
+        check_admin_role(supabase_backend.identity(token)["role"])
+    else:
+        if not isinstance(user, schemas.UserLogin):
+            raise HTTPException(422, "Sign in with your administrator username.")
+        account = verify_local_login(user, db)
+        check_admin_role(account.role)
+        token = auth.create_access_token({"sub": str(account.id), "role": account.role})
+    return {"access_token": token, "token_type": "bearer"}
 
 
 @private_api.get("/me", response_model=schemas.UserResponse)

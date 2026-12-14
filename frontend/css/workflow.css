@@ -238,6 +238,7 @@ input[type="file"]::file-selector-button {
 .button-secondary:hover { background: var(--hover); }
 .button:disabled { cursor: wait; }
 .auth-panel form > .button { width: 100%; }
+.auth-links { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border); }
 .help, .status, noscript { color: var(--muted); font-size: .87rem; line-height: 1.55; }
 .status { margin: 12px 0 0; }
 .status:empty { display: none; }

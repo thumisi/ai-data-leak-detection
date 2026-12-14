@@ -12,4 +12,6 @@ For a local check, set all three variables in PowerShell before starting FastAPI
 
 Existing SQLite accounts and scans stay in SQLite. Create new Supabase accounts for the hosted project. The cloud scan and incident-review tables are writable only by the backend. Cloud accounts start as employees. To grant administrator access, use trusted Supabase administration tooling to set `dlp_role` to `admin` in the intended user’s `app_metadata`. The application reads this role from the verified Supabase account.
 
+Administrators sign in at `/admin/login` with their own Supabase account. Employees can use the regular sign-in page at `/app`.
+
 The repository also includes a Dockerfile for container hosting. Point the host at the repository root and use its Docker deployment option. Set the same three Supabase variables in the host, use /health for health checks, and share the hosted /app link with the team. The image excludes local databases and environment files.

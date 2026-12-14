@@ -122,6 +122,15 @@ async function verify() {
     await page.goto(`${base}/frontend/file-scan.html`);
     await page.waitForURL(/\/login\.html$/);
 
+    await page.getByRole("link", { name: "Admin Sign In", exact: true }).click();
+    await page.getByRole("heading", { name: "Admin Sign In", exact: true }).waitFor();
+    assert.equal(await page.getByLabel("Action").count(), 0);
+    await page.getByLabel("Username").fill(username);
+    await page.getByLabel("Password", { exact: true }).fill(password);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await page.getByText("Administrator access is required.", { exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => sessionStorage.getItem("team-dlp-session-v1")), null);
+
     assert.deepEqual(errors, []);
     console.log("Passed: account access, scans, policies, admin restrictions, live dashboard charts, theme persistence, mobile navigation, and sign-out.");
   } finally {
