@@ -99,11 +99,7 @@ private_api = APIRouter(prefix="/api", dependencies=[Depends(get_current_user)])
 admin_api = APIRouter(prefix="/admin", dependencies=[Depends(require_admin)])
 
 
-@app.get("/")
-def home():
-    return {"message": "The account and file scan API is running", "frontend": "/frontend/login.html"}
-
-
+@app.get("/", include_in_schema=False)
 @app.get("/app", include_in_schema=False)
 def open_app():
     return RedirectResponse("/frontend/login.html")

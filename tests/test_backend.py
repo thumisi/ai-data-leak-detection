@@ -110,6 +110,9 @@ def test_profile_role_comes_from_database_not_claim(client):
 
 def test_health_and_frontend_are_served_together(client):
     assert client.get('/health').json()=={'status':'healthy'}
+    homepage = client.get('/', follow_redirects=False)
+    assert homepage.status_code == 307
+    assert homepage.headers['location'] == '/frontend/login.html'
     response=client.get('/app')
     assert response.status_code==200
     assert 'data-page="login"' in response.text
