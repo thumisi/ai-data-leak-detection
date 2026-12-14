@@ -3,6 +3,8 @@ from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
 import sys
+from urllib.error import HTTPError
+from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import pytest
@@ -44,18 +46,26 @@ def token_for(client, account=ACCOUNT):
 def test_registration_hashes_password_and_returns_no_hash(client):
     response = client.post('/api/register', json={**ACCOUNT, 'role': 'admin'})
     assert response.status_code == 201
-    assert response.json()['role'] == 'employee'
-    assert 'password' not in response.json()
+    assert set(response.json()) == {'message'}
     with client.test_sessions() as db:
         user = db.query(models.User).first()
+        assert user.role == 'employee'
         assert user.password != ACCOUNT['password']
         assert auth.verify_password(ACCOUNT['password'], user.password)
 
 
 def test_duplicate_username_and_case_normalized_email(client):
-    assert client.post('/api/register', json=ACCOUNT).status_code == 201
-    assert client.post('/api/register', json={**ACCOUNT, 'email': 'other@example.com'}).status_code == 400
-    assert client.post('/api/register', json={**ACCOUNT, 'username': 'other', 'email': 'STUDENT1@example.com'}).status_code == 400
+    created = client.post('/api/register', json=ACCOUNT)
+    assert created.status_code == 201
+    for duplicate in (
+        {**ACCOUNT, 'email': 'other@example.com'},
+        {**ACCOUNT, 'username': 'other', 'email': 'STUDENT1@example.com'},
+    ):
+        response = client.post('/api/register', json=duplicate)
+        assert response.status_code == created.status_code
+        assert response.json() == created.json()
+    with client.test_sessions() as db:
+        assert db.query(models.User).count() == 1
 
 
 @pytest.mark.parametrize('patch', [{'password':'weak'}, {'email':'invalid'}, {'username':'bad username'}, {'password':'A1!'+'x'*70}, {'password':'Aa1!'+chr(0x00e9)*35}])
@@ -118,6 +128,74 @@ def test_cors_is_limited_to_local_development_origins(client):
     assert 'access-control-allow-origin' not in client.options('/api/login',headers=headers).headers
 
 
+PUBLIC_API = {
+    ('GET', '/api/config'), ('POST', '/api/register'), ('POST', '/api/login'),
+    ('POST', '/api/auth/signup'), ('POST', '/api/auth/signin'),
+}
+
+
+@pytest.mark.parametrize('use_supabase', [False, True])
+def test_every_private_api_route_requires_a_verified_session(client, monkeypatch, use_supabase):
+    monkeypatch.setattr(main, 'USE_SUPABASE', use_supabase)
+
+    def reject_session(token):
+        assert token == 'invalid'
+        raise main.HTTPException(status_code=401, headers={'WWW-Authenticate': 'Bearer'})
+
+    monkeypatch.setattr(main.supabase_backend, 'identity', reject_session)
+    routes = client.get('/openapi.json').json()['paths']
+    for path, methods in routes.items():
+        if not path.startswith('/api/'):
+            continue
+        for method in methods:
+            if (method.upper(), path) in PUBLIC_API:
+                continue
+            url = path.replace('{scan_id}', '1')
+            options = {}
+            if method == 'post':
+                options = {'json': {'status': 'resolved'}} if path.startswith('/api/admin/') else {
+                    'params': {'filename': 'test.txt'}, 'content': b'hello',
+                }
+            for headers in ({}, {'Authorization': 'Bearer invalid'}):
+                response = client.request(method, url, headers=headers, **options)
+                assert response.status_code == 401, (method, url, response.status_code)
+                assert response.headers['www-authenticate'] == 'Bearer'
+                assert response.headers['cache-control'] == 'no-store'
+
+
+def test_validation_response_does_not_echo_submitted_password(client):
+    response = client.post('/api/register', json={**ACCOUNT, 'password': 'test-private-value-' * 5})
+    assert response.status_code == 422
+    assert response.headers['cache-control'] == 'no-store'
+    assert 'test-private-value-' not in response.text
+    assert all('input' not in error for error in response.json()['detail'])
+
+
+@pytest.mark.parametrize('code', ['user_already_exists', 'email_exists'])
+def test_cloud_signup_does_not_expose_existing_email(client, monkeypatch, code):
+    monkeypatch.setattr(main, 'USE_SUPABASE', True)
+    monkeypatch.setenv('SUPABASE_URL', 'https://test.example.com')
+    monkeypatch.setenv('SUPABASE_PUBLISHABLE_KEY', 'sb_publishable_test')
+
+    def duplicate_user(request, *, timeout):
+        body = BytesIO(f'{{"error_code":"{code}"}}'.encode())
+        raise HTTPError(request.full_url, 422, 'Rejected', {}, body)
+
+    monkeypatch.setattr(main.supabase_backend, 'urlopen', duplicate_user)
+    response = client.post('/api/auth/signup', json=ACCOUNT)
+    assert response.status_code == 201
+    assert response.json() == {'message': 'Check your inbox if confirmation is required, then sign in.'}
+
+
+def test_cloud_anonymous_user_cannot_access_private_routes(client, monkeypatch):
+    monkeypatch.setattr(main, 'USE_SUPABASE', True)
+    monkeypatch.setattr(main.supabase_backend, 'request', lambda path, *, token: {
+        'id': '00000000-0000-4000-8000-000000000001', 'email': '', 'is_anonymous': True,
+    })
+    response = client.get('/api/scans', headers={'Authorization': 'Bearer anonymous'})
+    assert response.status_code == 401
+
+
 def upload_scan(client, headers, contents, filename='sample.txt'):
     response = client.post(
         '/api/scans', params={'filename': filename}, content=contents,
@@ -125,6 +203,92 @@ def upload_scan(client, headers, contents, filename='sample.txt'):
     )
     assert response.status_code == 201
     return response.json()
+
+
+def test_owner_scope_covers_profile_creation_history_details_activity_and_policy(client):
+    owner = {'Authorization': 'Bearer ' + token_for(client)}
+    other = {'Authorization': 'Bearer ' + token_for(client, {
+        **ACCOUNT, 'username': 'other', 'email': 'other@example.com',
+    })}
+    owned = upload_scan(client, owner, 'password = fictional-example', 'private.txt')
+    other_scan = client.post('/api/scans', params={'filename': 'mine.txt', 'owner_id': 1},
+                             headers={**other, 'Content-Type': 'text/plain'}, content=b'Notes')
+    assert other_scan.status_code == 201
+    other_id = other_scan.json()['id']
+    assert client.get('/api/me', headers=other, params={'user_id': 1}).json()['username'] == 'other'
+    history = client.get('/api/scans', headers=other, params={'owner_id': 1})
+    assert history.headers['cache-control'] == 'no-store'
+    assert [item['id'] for item in history.json()['items']] == [other_id]
+    assert client.get('/api/scans', headers=other, params={'before': owned['id'] + 1}).json()['items'] == []
+    for suffix in ('', '/activity', '/transfer-policy'):
+        url = f"/api/scans/{owned['id']}{suffix}"
+        assert client.get(url, headers=owner).status_code == 200
+        foreign = client.get(url, headers=other)
+        missing = client.get(f'/api/scans/999999{suffix}', headers=other)
+        assert foreign.status_code == missing.status_code == 404
+        assert foreign.json() == missing.json()
+    assert client.get('/api/scans/9223372036854775808', headers=owner).status_code == 422
+    assert client.get('/api/scans', params={'before': 9223372036854775808}, headers=owner).status_code == 422
+    for method in ('PUT', 'PATCH', 'DELETE'):
+        assert client.request(method, f"/api/scans/{owned['id']}", headers=other).status_code == 405
+    assert client.get(f"/api/scans/{owned['id']}", headers=owner).json() == owned
+
+
+def test_supabase_owner_scope_and_admin_permissions(client, monkeypatch):
+    owner_id = '00000000-0000-4000-8000-000000000001'
+    employee_id = '00000000-0000-4000-8000-000000000002'
+    admin_id = '00000000-0000-4000-8000-000000000003'
+    identities = {'owner': owner_id, 'employee': employee_id, 'administrator': admin_id}
+    assessment = {'score': 60, 'level': 'High', 'reasons': []}
+    scan = {'id': 7, 'filename': 'private.txt', 'owner_id': owner_id, 'risk': assessment,
+            'size_bytes': 9, 'findings': [], 'created_at': '2026-12-14T12:00:00+00:00'}
+    writes = []
+
+    def request(path, *, token=None, storage=False, data=None, upsert=False, exact_count=False):
+        url = urlsplit(path)
+        query = parse_qs(url.query)
+        if url.path == '/auth/v1/user':
+            assert not storage
+            return {'id': identities[token], 'email': token + '@example.com',
+                    'user_metadata': {'dlp_role': 'admin'},
+                    'app_metadata': {'dlp_role': 'admin'} if token == 'administrator' else {}}
+        assert storage and token is None
+        if url.path == '/rest/v1/dlp_incident_reviews':
+            if data is not None:
+                assert upsert
+                writes.append(data)
+            return []
+        assert url.path == '/rest/v1/dlp_scans'
+        if 'owner_id' in query:
+            assert len(query['owner_id']) == 1
+            matches_owner = query['owner_id'] == [f'eq.{owner_id}']
+            return int(matches_owner) if exact_count else [scan] if matches_owner else []
+        assert query.get('risk->>level') == ['in.(High,Critical)'] or query == {
+            'id': ['eq.7'], 'select': ['risk'], 'limit': ['1'],
+        }
+        return [scan]
+
+    monkeypatch.setattr(main, 'USE_SUPABASE', True)
+    monkeypatch.setattr(main.supabase_backend, 'request', request)
+    owner = {'Authorization': 'Bearer owner'}
+    employee = {'Authorization': 'Bearer employee'}
+    admin = {'Authorization': 'Bearer administrator'}
+    assert client.get('/api/me', headers=employee).json()['role'] == 'employee'
+    assert client.get('/api/scans', headers=employee, params={'owner_id': owner_id}).json()['items'] == []
+    for suffix in ('', '/activity', '/transfer-policy'):
+        url = '/api/scans/7' + suffix
+        assert client.get(url, headers=owner).status_code == 200
+        assert client.get(url, headers=employee).status_code == 404
+        assert client.get(url, headers=admin).status_code == 404
+    incidents = '/api/admin/incidents'
+    review_path = incidents + '/7/review'
+    review = {'status': 'resolved', 'note': 'Reviewed'}
+    assert client.get(incidents, headers=employee).status_code == 403
+    assert client.post(review_path, headers=employee, json=review).status_code == 403
+    assert writes == []
+    assert client.get(incidents, headers=admin).json()['items'][0]['id'] == 7
+    assert client.post(review_path, headers=admin, json={**review, 'reviewer_id': owner_id}).status_code == 200
+    assert writes == [{'scan_id': 7, 'reviewer_id': admin_id, **review}]
 
 
 def test_policy_uses_saved_findings_and_requires_scan_ownership(client):

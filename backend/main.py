@@ -2,10 +2,12 @@
 from contextlib import asynccontextmanager
 from datetime import timedelta, timezone
 from pathlib import Path
+from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Path as ApiPath, Query, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
@@ -22,6 +24,8 @@ USE_SUPABASE = supabase_backend.configured()
 ACTIVITY_SCAN_THRESHOLD = 10
 ACTIVITY_WINDOW = timedelta(minutes=5)
 HISTORY_PAGE_SIZE = 20
+ScanId = Annotated[int, ApiPath(gt=0, le=auth.MAX_DATABASE_ID)]
+ScanCursor = Annotated[int | None, Query(gt=0, le=auth.MAX_DATABASE_ID)]
 
 
 @asynccontextmanager
@@ -40,6 +44,20 @@ async def lifespan(app):
 app = FastAPI(title="AI-Based Data Leak Detection and Prevention System", description="Account sign-in and authenticated document scanning.", version="1.1.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["http://127.0.0.1:5500", "http://localhost:5500", "http://127.0.0.1:5501", "http://localhost:5501", "http://127.0.0.1:8765", "http://localhost:8765"], allow_credentials=False, allow_methods=["GET", "POST"], allow_headers=["Authorization", "Content-Type"])
 bearer = HTTPBearer(auto_error=False)
+
+
+@app.middleware("http")
+async def disable_api_caching(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, error: RequestValidationError):
+    details = [{key: item[key] for key in ("type", "loc", "msg")} for item in error.errors()]
+    return JSONResponse(status_code=422, content={"detail": details})
 
 
 def get_db():
@@ -67,6 +85,18 @@ def get_current_user(credentials: HTTPAuthorizationCredentials | None = Depends(
     if user is None or user.role not in ("employee", "admin"):
         raise unauthorized
     return user
+
+
+def require_admin(user=Depends(get_current_user)):
+    role = user["role"] if USE_SUPABASE else user.role
+    if role != "admin":
+        raise HTTPException(403, "Administrator access is required.")
+    return user
+
+
+# Only sign-in, signup and non-sensitive bootstrap configuration live outside these routers.
+private_api = APIRouter(prefix="/api", dependencies=[Depends(get_current_user)])
+admin_api = APIRouter(prefix="/admin", dependencies=[Depends(require_admin)])
 
 
 @app.get("/")
@@ -100,7 +130,7 @@ def config():
     return {"auth_provider": "supabase" if USE_SUPABASE else "local"}
 
 
-@app.post("/api/auth/signup", status_code=201)
+@app.post("/api/auth/signup", response_model=schemas.RegistrationResponse, status_code=201)
 def cloud_signup(user: schemas.CloudRegistration):
     if not USE_SUPABASE:
         raise HTTPException(404, "Supabase is not configured.")
@@ -121,24 +151,18 @@ def cloud_signin(user: schemas.CloudLogin):
     return {"access_token": session["access_token"], "token_type": "bearer"}
 
 
-@app.post("/api/register", response_model=schemas.UserResponse, status_code=201)
+@app.post("/api/register", response_model=schemas.RegistrationResponse, status_code=201)
 def register_user(user: schemas.UserRegister, db: Session = Depends(get_db)):
     if USE_SUPABASE:
         raise HTTPException(404, "Use Supabase account registration.")
-    email = str(user.email).lower()
-    if db.query(models.User).filter(models.User.username == user.username).first():
-        raise HTTPException(status_code=400, detail="Username already exists")
-    if db.query(models.User).filter(models.User.email == email).first():
-        raise HTTPException(status_code=400, detail="Email already registered")
-    account = models.User(username=user.username, email=email, password=auth.hash_password(user.password), role="employee")
+    account = models.User(username=user.username, email=str(user.email).lower(), password=auth.hash_password(user.password), role="employee")
     db.add(account)
     try:
         db.commit()
     except IntegrityError:
         db.rollback()
-        raise HTTPException(status_code=409, detail="Account already exists")
-    db.refresh(account)
-    return account
+    # New and duplicate requests get the same public response.
+    return {"message": "Registration request received. Try signing in with your username and password."}
 
 
 @app.post("/api/login")
@@ -146,20 +170,20 @@ def login_user(user: schemas.UserLogin, db: Session = Depends(get_db)):
     if USE_SUPABASE:
         raise HTTPException(404, "Sign in with your email.")
     account = db.query(models.User).filter(models.User.username == user.username).first()
-    if account is None or not auth.verify_password(user.password, account.password):
+    if not auth.verify_password(user.password, account.password if account else None):
         raise HTTPException(status_code=401, detail="Invalid username or password")
     token = auth.create_access_token({"sub": str(account.id), "role": account.role})
     return {"message": "Login successful", "access_token": token, "token_type": "bearer", "username": account.username, "role": account.role}
 
 
-@app.get("/api/me", response_model=schemas.UserResponse)
+@private_api.get("/me", response_model=schemas.UserResponse)
 def current_user(user: models.User = Depends(get_current_user)):
     # Identity and role come from the database, never from frontend-controlled fields.
     return user
 
 
-@app.post(
-    "/api/scans",
+@private_api.post(
+    "/scans",
     response_model=schemas.ScanResponse,
     status_code=201,
     openapi_extra={"requestBody": {"required": True, "content": {
@@ -224,9 +248,9 @@ def scan_response(result: models.ScanResult, record: models.FileRecord) -> schem
     )
 
 
-@app.get("/api/scans", response_model=schemas.ScanHistory)
+@private_api.get("/scans", response_model=schemas.ScanHistory)
 def scan_history(
-    before: int | None = Query(default=None, gt=0),
+    before: ScanCursor = None,
     user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -263,9 +287,9 @@ def scan_history(
     )
 
 
-@app.get("/api/scans/{scan_id}", response_model=schemas.ScanResponse)
+@private_api.get("/scans/{scan_id}", response_model=schemas.ScanResponse)
 def read_scan(
-    scan_id: int,
+    scan_id: ScanId,
     user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -286,9 +310,9 @@ def get_owned_scan(db: Session, owner_id: int, scan_id: int):
     return match
 
 
-@app.get("/api/scans/{scan_id}/activity", response_model=schemas.ScanActivity)
+@private_api.get("/scans/{scan_id}/activity", response_model=schemas.ScanActivity)
 def scan_activity(
-    scan_id: int,
+    scan_id: ScanId,
     user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -320,21 +344,14 @@ def scan_activity(
     return schemas.ScanActivity(alert=alert)
 
 
-@app.get("/api/scans/{scan_id}/transfer-policy", response_model=schemas.TransferPolicy)
-def transfer_policy(scan_id: int, user=Depends(get_current_user), db: Session = Depends(get_db)):
+@private_api.get("/scans/{scan_id}/transfer-policy", response_model=schemas.TransferPolicy)
+def transfer_policy(scan_id: ScanId, user=Depends(get_current_user), db: Session = Depends(get_db)):
     if USE_SUPABASE:
         scan = supabase_backend.read_scan(user["id"], scan_id)
     else:
         scan = scan_response(*get_owned_scan(db, user.id, scan_id)).model_dump()
     action = risk.TRANSFER_ACTIONS[scan["risk"]["level"]]
     return {"filename": scan["filename"], "action": action, "risk": scan["risk"]}
-
-
-def require_admin(user=Depends(get_current_user)):
-    role = user["role"] if USE_SUPABASE else user.role
-    if role != "admin":
-        raise HTTPException(403, "Administrator access is required.")
-    return user
 
 
 def incident_scan(scan_id, db):
@@ -350,10 +367,9 @@ def incident_scan(scan_id, db):
         raise HTTPException(404, "Incident not found.")
 
 
-@app.get("/api/admin/incidents", response_model=schemas.IncidentPage)
+@admin_api.get("/incidents", response_model=schemas.IncidentPage)
 def list_incidents(
-    before: int | None = Query(default=None, gt=0),
-    admin=Depends(require_admin),
+    before: ScanCursor = None,
     db: Session = Depends(get_db),
 ):
     if USE_SUPABASE:
@@ -399,9 +415,9 @@ def list_incidents(
     }
 
 
-@app.post("/api/admin/incidents/{scan_id}/review", response_model=schemas.ReviewUpdate)
+@admin_api.post("/incidents/{scan_id}/review", response_model=schemas.ReviewUpdate)
 def save_incident_review(
-    scan_id: int, review: schemas.ReviewUpdate,
+    scan_id: ScanId, review: schemas.ReviewUpdate,
     admin=Depends(require_admin), db: Session = Depends(get_db),
 ):
     incident_scan(scan_id, db)
@@ -419,4 +435,6 @@ def save_incident_review(
     return review
 
 
+private_api.include_router(admin_api)
+app.include_router(private_api)
 app.mount("/frontend", StaticFiles(directory=Path(__file__).resolve().parent.parent / "frontend", html=True), name="frontend")

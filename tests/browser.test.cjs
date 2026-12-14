@@ -21,7 +21,7 @@ async function verify() {
     await page.getByLabel("Email").fill(`${username}@example.com`);
     await page.getByLabel("Password", { exact: true }).fill(password);
     await page.getByRole("button", { name: "Create account" }).click();
-    await page.getByText("Account created.", { exact: false }).waitFor();
+    await page.getByText("Registration request received.", { exact: false }).waitFor();
     await page.getByLabel("Password", { exact: true }).fill(password);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await page.waitForURL(/\/overview\.html$/);
@@ -100,6 +100,21 @@ async function verify() {
     await page.getByRole("link", { name: "Check transfer policy" }).click();
     await page.locator(".policy-decision.block").waitFor();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.getByRole("button", { name: "Menu" }).click();
+    await page.getByRole("link", { name: "Overview", exact: true }).click();
+    await page.locator("#risk-ring").waitFor();
+    assert.equal(await page.locator(".trend-bars a").count(), 10);
+    assert.equal(await page.locator("#scan-count").textContent(), await page.locator("#risk-ring strong").textContent());
+    assert.match(await page.locator(".trend-bars a").last().getAttribute("aria-label"), /score 60 out of 100/);
+    await page.getByLabel("Theme").selectOption("light");
+    await page.reload();
+    await page.getByLabel("Theme").waitFor();
+    assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
+    await page.getByLabel("Theme").selectOption("slate");
+    assert.equal(await page.locator("html").getAttribute("data-theme"), "slate");
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.locator(".trend-bars a").last().click();
+    await page.locator('#backend-risk-result meter[value="60"]').waitFor();
     await page.getByRole("button", { name: "Sign out" }).click();
     await page.waitForURL(/\/login\.html$/);
     await page.locator("#loginForm").waitFor();
@@ -108,7 +123,7 @@ async function verify() {
     await page.waitForURL(/\/login\.html$/);
 
     assert.deepEqual(errors, []);
-    console.log("Passed: account access, real scans, activity alert at scan 10, saved assessments, Allow, Warn, and Block checks, employee admin denial, mobile navigation, and sign-out.");
+    console.log("Passed: account access, scans, policies, admin restrictions, live dashboard charts, theme persistence, mobile navigation, and sign-out.");
   } finally {
     await browser.close();
   }

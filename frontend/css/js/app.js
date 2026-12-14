@@ -4,7 +4,39 @@
   const app = $("#app");
   const page = document.body.dataset.page;
   const sessionKey = "team-dlp-session-v1";
+  const themeKey = "team-dlp-theme";
+  const themes = ["dark", "slate", "light"];
   let token;
+
+  function setTheme(theme) {
+    document.documentElement.dataset.theme = themes.includes(theme) ? theme : "dark";
+  }
+
+  try {
+    setTheme(localStorage.getItem(themeKey));
+  } catch {
+    setTheme("dark");
+  }
+
+  document.addEventListener("change", (event) => {
+    if (!event.target.matches("#appearance")) return;
+    const theme = event.target.value;
+    setTheme(theme);
+    try {
+      localStorage.setItem(themeKey, theme);
+    } catch {
+      // The selected theme still applies to the current page.
+    }
+  });
+
+  function appearanceControl() {
+    const current = document.documentElement.dataset.theme;
+    return `<label class="appearance">Theme
+      <select id="appearance">
+        ${themes.map((theme) => `<option value="${theme}" ${theme === current ? "selected" : ""}>${theme[0].toUpperCase() + theme.slice(1)}</option>`).join("")}
+      </select>
+    </label>`;
+  }
 
   function escapeHtml(value) {
     return String(value ?? "").replace(/[&<>"']/g, (character) => ({
@@ -66,7 +98,7 @@
         </section>
 
         <section class="panel auth-panel" aria-labelledby="auth-title">
-          <div class="panel-heading"><h2 id="auth-title">Sign in</h2></div>
+          <div class="panel-heading"><h2 id="auth-title">Sign in</h2>${appearanceControl()}</div>
           <form id="loginForm">
             <label class="field">Action
               <select id="auth-mode"><option value="signin">Sign in</option><option value="register">Register</option></select>
@@ -130,7 +162,7 @@
           updateForm();
           status.textContent = cloud
             ? "Check your inbox if email confirmation is required, then sign in."
-            : "Account created. Sign in with your username and password.";
+            : "Registration request received. Try signing in. If it fails, try registering with a different username and email.";
           password.focus();
         } else {
           const data = cloud ? { email: values.email, password: values.password }
@@ -311,17 +343,23 @@
         <div class="metric"><dt>High or Critical</dt><dd id="flagged-count">—</dd></div>
         <div class="metric"><dt>Latest risk score</dt><dd id="latest-score">—</dd></div>
       </dl>
-      <div class="work-grid">
-        <section class="panel" aria-labelledby="recent-title">
+      <div class="overview-grid">
+        <section class="panel trend-panel" aria-labelledby="trend-title">
+          <div class="panel-heading"><div><h2 id="trend-title">Risk score by scan</h2>
+            <p class="chart-caption">Up to 10 recent scans, oldest to newest</p></div></div>
+          <div id="scan-trend"><p class="help">Loading scan scores…</p></div>
+        </section>
+        <section class="panel mix-panel" aria-labelledby="risk-mix-title">
+          <div class="panel-heading"><h2 id="risk-mix-title">Risk distribution</h2></div>
+          <div class="risk-ring" id="risk-ring" hidden aria-hidden="true"></div>
+          <ul class="risk-mix" id="risk-mix"></ul>
+          <p class="help" id="risk-mix-empty">Risk levels appear after your first scan.</p>
+        </section>
+        <section class="panel recent-panel" aria-labelledby="recent-title">
           <div class="panel-heading"><h2 id="recent-title">Recent scans</h2>
             <a class="text-link" href="scan-history.html">View history</a></div>
           <p class="status" id="recent-status" role="status">Loading your scans…</p>
           <ul class="findings history-list" id="recent-scans"></ul>
-        </section>
-        <section class="panel" aria-labelledby="risk-mix-title">
-          <div class="panel-heading"><h2 id="risk-mix-title">Risk distribution</h2></div>
-          <ul class="risk-mix" id="risk-mix"></ul>
-          <p class="help" id="risk-mix-empty">Risk levels appear after your first scan.</p>
         </section>
       </div>`;
 
@@ -334,14 +372,38 @@
       $("#scan-count").textContent = items.length;
       $("#flagged-count").textContent = counts.High + counts.Critical;
       $("#latest-score").textContent = items.length ? `${items[0].score} / 100` : "—";
+      const trend = $("#scan-trend");
+      trend.textContent = "";
       if (items.length) {
+        const bars = items.slice(0, 10).reverse().map((item) => {
+          const label = escapeHtml(`${item.filename}, scan ${item.id}, score ${item.score} out of 100. ${scanDate.format(new Date(item.created_at))}`);
+          return `<li><a href="risk-analysis.html?scan=${encodeURIComponent(item.id)}" title="${label}" aria-label="${label}">
+            <span class="trend-plot" aria-hidden="true"><span class="trend-fill" style="--score:${item.score}%"><span>${item.score}</span></span></span>
+            <span class="trend-id" aria-hidden="true">#${escapeHtml(item.id)}</span>
+          </a></li>`;
+        }).join("");
+        trend.innerHTML = `<div class="trend-chart">
+          <div class="trend-axis" aria-hidden="true"><span>100</span><span>75</span><span>50</span><span>25</span><span>0</span></div>
+          <ul class="trend-bars">${bars}</ul>
+        </div>`;
         $("#risk-mix-empty").hidden = true;
+        const ring = $("#risk-ring");
+        let offset = 0;
+        ring.style.background = `conic-gradient(${riskLevels.map((level) => {
+          const start = offset;
+          offset += counts[level] / items.length * 100;
+          return `var(--chart-${level.toLowerCase()}) ${start}% ${offset}%`;
+        }).join(", ")})`;
+        ring.innerHTML = `<div><strong>${items.length}</strong><span>Scans</span></div>`;
+        ring.hidden = false;
         $("#risk-mix").innerHTML = riskLevels.map((level) => `
-          <li class="${level.toLowerCase()}"><div><span>${level}</span><strong>${counts[level]}</strong></div>
-            <meter min="0" max="${items.length}" value="${counts[level]}" aria-label="${level} risk scans"></meter></li>`).join("");
+          <li class="${level.toLowerCase()}"><span><i aria-hidden="true"></i>${level}</span><strong>${counts[level]}</strong></li>`).join("");
+      } else {
+        trend.innerHTML = '<p class="help chart-empty">Scan a file to see its score here.</p>';
       }
       status.textContent = items.length ? "" : "Your completed scans will appear here.";
     } catch (error) {
+      $("#scan-trend").textContent = "Scan scores are unavailable.";
       $("#risk-mix-empty").textContent = "Risk distribution is unavailable.";
       status.textContent = error.message;
     }
@@ -664,23 +726,22 @@
     const user = await api("/api/me", { authenticated: true });
     const isAdmin = user.role === "admin";
     const links = [
-      ["overview", "Overview", "▦"], ["file-scan", "File Scan", "＋"],
-      ["scan-history", "Scan History", "≡"], ["risk-analysis", "Risk Analysis", "◔"],
-      ["transfer", "Transfer Policy", "⇄"],
+      ["overview", "Overview"], ["file-scan", "File Scan"],
+      ["scan-history", "Scan History"], ["risk-analysis", "Risk Analysis"],
+      ["transfer", "Transfer Policy"],
     ];
-    if (isAdmin) links.push(["admin", "Admin Dashboard", "!"]);
+    if (isAdmin) links.push(["admin", "Admin Dashboard"]);
     const currentPage = page === "incidents" ? "admin" : page;
     app.innerHTML = `
       <div class="workspace-layout">
-        <header class="sidebar">
+        <header class="workspace-header">
           <a class="brand" href="overview.html"><span class="brand-mark" aria-hidden="true"></span> Data Protection</a>
           <button class="button button-secondary workspace-menu" type="button" aria-controls="workspace-nav" aria-expanded="false">Menu</button>
           <nav id="workspace-nav" class="workspace-nav" aria-label="Workspace">
-            ${links.map(([path, label, icon]) => `
-              <a href="${path}.html" ${path === currentPage ? 'aria-current="page"' : ""}>
-                <span class="nav-icon" aria-hidden="true">${icon}</span>${label}</a>`).join("")}
+            ${links.map(([path, label]) => `
+              <a href="${path}.html" ${path === currentPage ? 'aria-current="page"' : ""}>${label}</a>`).join("")}
           </nav>
-          <div class="account"><div><strong>${escapeHtml(user.username)}</strong>
+          <div class="account">${appearanceControl()}<div class="account-identity"><strong>${escapeHtml(user.username)}</strong>
             <span>${isAdmin ? "Administrator" : "Employee"}</span></div>
             <button type="button" class="button button-secondary" id="sign-out">Sign out</button></div>
         </header>

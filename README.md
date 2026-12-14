@@ -38,6 +38,8 @@ Structured CSV and Excel tables with a name, a phone number, and a delivery addr
 
 Administrators can open **Admin Dashboard** from the sidebar to see recent incident counts and review saved High and Critical scans across accounts. Open an incident to see its findings, choose **Confirmed**, **False alarm**, or **Resolved**, and optionally leave a note. The review is saved with the scan. Policy checks continue to use the scan’s score.
 
+The API checks the signed-in account on every scan and review route. Scan history, saved assessments, activity, and policy checks are scoped to the owner, including for administrators. The administrator queue exposes only High and Critical incident summaries and reviews. Sign-in, registration, and provider configuration are public so users can open the app before signing in.
+
 Local registration creates employee accounts. To grant the administrator role in SQLite, run this from the project folder with the intended account’s username in place of `your-admin-username`.
 
 ```powershell

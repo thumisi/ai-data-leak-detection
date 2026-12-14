@@ -64,6 +64,8 @@ def request(path, *, data=None, token=None, storage=False, exact_count=False, up
             if code == "email_not_confirmed":
                 raise HTTPException(401, "Confirm your email before signing in.") from None
             if path == "/auth/v1/signup":
+                if code in {"user_already_exists", "email_exists"}:
+                    return {}
                 raise HTTPException(400, "Could not register. Check your email and password requirements.") from None
             raise HTTPException(
                 401, "Invalid email, password, or expired session.",
@@ -76,14 +78,23 @@ def request(path, *, data=None, token=None, storage=False, exact_count=False, up
 
 def identity(token):
     account = request("/auth/v1/user", token=token)
-    metadata = account.get("user_metadata") or {}
-    email = account["email"]
-    name = metadata.get("display_name")
+    try:
+        user_id = str(UUID(account["id"]))
+        email = account["email"]
+        if not isinstance(email, str) or not email.strip() or account.get("is_anonymous"):
+            raise ValueError
+    except (AttributeError, KeyError, TypeError, ValueError):
+        raise HTTPException(401, "Invalid or expired session. Sign in again.",
+                            headers={"WWW-Authenticate": "Bearer"}) from None
+    metadata = account.get("user_metadata")
+    app_metadata = account.get("app_metadata")
+    name = metadata.get("display_name") if isinstance(metadata, dict) else None
+    is_admin = isinstance(app_metadata, dict) and app_metadata.get("dlp_role") == "admin"
     return {
-        "id": str(UUID(account["id"])),
+        "id": user_id,
         "username": name[:100] if isinstance(name, str) and name.strip() else email.split("@")[0][:100],
         "email": email,
-        "role": "admin" if (account.get("app_metadata") or {}).get("dlp_role") == "admin" else "employee",
+        "role": "admin" if is_admin else "employee",
     }
 
 
