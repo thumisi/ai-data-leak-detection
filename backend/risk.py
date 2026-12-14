@@ -4,6 +4,7 @@ RULES = {
     "email_address": ("Email address matches", 5, 30),
     "contact_list": ("Contact records with names and email addresses", 40, 40),
     "possible_secret": ("Possible secret matches", 60, 100),
+    "uncertain_secret": ("Credential-like value under an ambiguous label", 40, 40),
     "personal_delivery_records": ("Named delivery records with phone numbers and addresses", 40, 40),
     "payroll_bank_records": ("Named payroll records with salary and bank details", 60, 60),
 }

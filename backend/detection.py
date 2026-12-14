@@ -1,4 +1,6 @@
 """Content rules and ephemeral evidence. Only counts leave the scanner."""
+from base64 import b64decode
+from binascii import Error as Base64Error
 from dataclasses import dataclass, field
 import json
 import re
@@ -13,7 +15,7 @@ EMAIL_ADDRESS = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.I)
 ASSIGNMENT = re.compile(
     r'''(?<![\w"'\\-])(?P<key>"(?:\\.|[^"\\\r\n])*"|'[^'\r\n]*'|'''
     r"[A-Za-z][A-Za-z0-9_-]*(?:[ \t]+(?:key|secret|token))?)"
-    r"[ \t]*[:=][ \t]*"
+    r"[ \t]*(?P<separator>[:=])[ \t]*"
     # A value may continue on another line only when explicitly quoted.
     r'''(?P<value>\r?\n[ \t]*"(?:\\.|[^"\\])*"|"(?:\\.|[^"\\])*"|'''
     r'''\{\{[^{}\r\n]+\}\}|\$\{[^{}\r\n]+\}|'[^'\r\n]*'|[^\r\n,;{}\[\]"']+)''', re.I,
@@ -22,15 +24,23 @@ PROSE_PASSWORD = re.compile(
     r"\b(?P<key>password|passwd|api key|access token|client secret)[ \t]+is[ \t]+"
     r"(?P<value>[^\r\n]+)", re.I,
 )
-BEARER = re.compile(r"\bAuthorization[ \t]*:[ \t]*Bearer[ \t]+([^\s\"',;]+)", re.I)
+AUTH_HEADER = re.compile(r"\bAuthorization[ \t]*:[ \t]*((?:Bearer|Basic)[ \t]+[^\s\"',;]+)", re.I)
+AUTH_VALUE = re.compile(r"(Bearer|Basic)[ \t]+([^\s\"',;]+)", re.I)
+ODBC_FIELD = re.compile(r"(?:^|[;=])[ \t]*(?:driver|server|data source|uid|user id)[ \t]*=", re.I)
+ODBC_PASSWORD = re.compile(r"(?:^|;)[ \t]*(?:pwd|password)[ \t]*=[ \t]*(\{(?:[^}]|}})*\}|[^;\r\n]+)", re.I)
+XML_LEAF = re.compile(r"<(?P<tag>[A-Za-z_][\w.-]*)(?:\s[^<>]*)?>[^<>]*</(?P=tag)\s*>")
 CONNECTION_PASSWORD = re.compile(
     r"\b[a-z][a-z0-9+.-]*://[^\s/:@]+:([^\s/@]+)@[^\s/]+", re.I,
 )
-REFERENCE = re.compile(r"(?:\$\{[^{}\r\n]+\}|\{\{[^{}\r\n]+\}\})")
+REFERENCE = re.compile(r"(?:\$\{[^{}\r\n]+\}|\{\{[^{}\r\n]+\}\}|\$[A-Za-z_][A-Za-z0-9_]*)")
 MASK = re.compile(r"(?:\*{3,}|x{4,})", re.I)
 INSTRUCTION = re.compile(
-    r"^(?:never|omit|choose|enter|insert|replace|reset|do not|don't|please)\s+", re.I,
+    r"^(?:(?:never|omit|choose|enter|insert|replace|reset|do not|don't|please)\s+|"
+    r"(?:required|optional)\s+(?:when|to|for|if)\b|"
+    r"(?:set|provided|chosen|generated|managed|stored)\s+(?:by|in|when|during)\b|"
+    r"(?:a|the)\s+(?:value|credential|password|secret|token)\s+(?:provided|supplied|set|generated|used)\b)", re.I,
 )
+TYPE_NAMES = {'string', 'integer', 'boolean', 'number', 'object', 'array'}
 PLACEHOLDERS = {
     'replace me', 'change me', 'redacted',
     'your password', 'your passwd', 'your api key', 'your secret', 'your token',
@@ -38,21 +48,27 @@ PLACEHOLDERS = {
     'insert password here', 'insert api key here', 'insert secret here', 'insert token here',
 }
 NAME_COLUMNS = {'name', 'full name', 'customer', 'customer name', 'employee', 'employee name'}
+FIRST_NAME_COLUMNS = {'first name', 'given name'}
+LAST_NAME_COLUMNS = {'last name', 'surname', 'family name'}
 PHONE_COLUMNS = {'phone', 'phone number', 'mobile', 'mobile number', 'telephone'}
 ADDRESS_COLUMNS = {'address', 'delivery address', 'street address', 'shipping address'}
 SALARY_COLUMNS = {'salary', 'monthly salary', 'net salary', 'net pay', 'wages'}
 BANK_COLUMNS = {'bank account', 'account number', 'bank account number'}
+ACCOUNT_COLUMNS = {'user', 'username', 'login', 'account', 'email', 'service', 'system'}
+AMOUNT = re.compile(r"(?:[₹$€£]|INR|USD|EUR|GBP)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(?:INR|USD|EUR|GBP)?", re.I)
 
 
 @dataclass
 class Evidence:
     secrets: set[str] = field(default_factory=set)
+    uncertain_secrets: set[str] = field(default_factory=set)
     delivery_records: set[tuple] = field(default_factory=set)
     payroll_records: set[tuple] = field(default_factory=set)
 
 
 def normalized_key(value):
-    return ' '.join(re.findall(r'[a-z0-9]+', str(value).casefold()))
+    spaced = re.sub(r'(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])', ' ', str(value))
+    return ' '.join(re.findall(r'[a-z0-9]+', spaced.casefold()))
 
 
 def credential_kind(key):
@@ -81,15 +97,19 @@ def decode_quoted(value):
     return value
 
 
-def add_secret(evidence, key, value, *, literal=False):
+def add_secret(evidence, key, value, *, literal=False, declaration=False):
     kind = credential_kind(key)
     if kind is None or value is None:
         return
     raw = str(value).strip()
+    if not literal and (raw == '#' or raw.startswith(('# ', '#\t'))):
+        return
+    if declaration and raw.casefold() in TYPE_NAMES:
+        return
     quoted = len(raw) >= 2 and raw[0] in {'"', "'"} and raw[-1] == raw[0]
     if not (literal or quoted) and raw.casefold() in {'null', 'none', 'true', 'false'}:
         return
-    value = decode_quoted(raw).strip()
+    value = raw if literal else decode_quoted(raw).strip()
     if not value or REFERENCE.fullmatch(value) or MASK.fullmatch(value):
         return
     angle_wrapped = value.startswith('<') and value.endswith('>')
@@ -103,30 +123,90 @@ def add_secret(evidence, key, value, *, literal=False):
         return
     if not (literal or quoted) and INSTRUCTION.match(value):
         return
-    # Bare "token" and "secret" have ordinary meanings. Require a value
-    # with credential-like punctuation/digits for these ambiguous labels.
+    # Long alphabetic values under a generic label may be credentials, but
+    # have less evidence than a password field or explicit auth header.
     if kind == 'ambiguous' and value.isalpha():
+        if len(value) >= 16:
+            evidence.uncertain_secrets.add(value)
         return
     evidence.secrets.add(value)
 
 
+def inspect_authorization(value, evidence):
+    match = AUTH_VALUE.fullmatch(value.strip())
+    if not match:
+        return
+    scheme, credential = match.groups()
+    if scheme.casefold() == 'bearer':
+        add_secret(evidence, 'access token', credential)
+        return
+    try:
+        decoded = b64decode(credential, validate=True).decode('utf-8')
+    except (Base64Error, UnicodeError):
+        return
+    user, _, password = decoded.partition(':')
+    if user and password:
+        add_secret(evidence, 'password', password, literal=True)
+
+
+def inspect_json(text, evidence):
+    try:
+        document = json.loads(text)
+    except (ValueError, RecursionError):
+        return False
+    pending = [document]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, list):
+            pending.extend(item)
+        elif isinstance(item, dict):
+            for key, value in item.items():
+                if isinstance(value, (dict, list)):
+                    pending.append(value)
+                elif isinstance(value, str) and normalized_key(key) == 'authorization':
+                    inspect_authorization(value, evidence)
+                elif isinstance(value, str) or type(value) is int:
+                    add_secret(evidence, key, value, literal=True)
+    return True
+
+
+def inspect_xml(text, evidence):
+    try:
+        document = fromstring(text, forbid_dtd=True)
+    except (ParseError, DefusedXmlException, ValueError):
+        return False
+    for element in document.iter():
+        for key, value in element.attrib.items():
+            add_secret(evidence, key.rpartition('}')[2], value, literal=True)
+        if len(element) == 0 and element.text:
+            if not INSTRUCTION.match(element.text.strip()):
+                add_secret(evidence, element.tag.rpartition('}')[2], element.text, literal=True)
+    return True
+
+
 def inspect_text(text, evidence):
-    for match in ASSIGNMENT.finditer(text):
-        add_secret(evidence, decode_quoted(match['key']), match['value'])
+    start = text.lstrip()
+    structured = (start.startswith(('{', '[')) and inspect_json(text, evidence)
+                  or start.startswith('<') and inspect_xml(text, evidence))
+    if not structured:
+        for match in ASSIGNMENT.finditer(text):
+            add_secret(evidence, decode_quoted(match['key']), match['value'], declaration=match['separator'] == ':')
+        if '<!DOCTYPE' not in text.upper():
+            for match in XML_LEAF.finditer(text):
+                inspect_xml(match[0], evidence)
     for match in PROSE_PASSWORD.finditer(text):
         add_secret(evidence, match['key'], match['value'].rstrip('.'))
-    for match in BEARER.finditer(text):
-        add_secret(evidence, 'access token', match[1])
+    for match in AUTH_HEADER.finditer(text):
+        inspect_authorization(match[1], evidence)
+    for line in text.splitlines():
+        if ';' in line and ODBC_FIELD.search(line):
+            for match in ODBC_PASSWORD.finditer(line):
+                password = match[1].strip()
+                if password.startswith('{') and password.endswith('}'):
+                    password = password[1:-1].replace('}}', '}')
+                add_secret(evidence, 'password', password, literal=True)
     for match in CONNECTION_PASSWORD.finditer(text):
         add_secret(evidence, 'password', unquote(match[1]), literal=True)
-    if text.lstrip().startswith('<'):
-        try:
-            document = fromstring(text, forbid_dtd=True)
-        except (ParseError, DefusedXmlException, ValueError):
-            return
-        for element in document.iter():
-            if len(element) == 0:
-                add_secret(evidence, element.tag.rpartition('}')[2], element.text, literal=True)
 
 
 def column_value(headers, values, names):
@@ -136,6 +216,11 @@ def column_value(headers, values, names):
 
 def inspect_record(headers, values, evidence):
     name = column_value(headers, values, NAME_COLUMNS)
+    if not name:
+        first = column_value(headers, values, FIRST_NAME_COLUMNS)
+        last = column_value(headers, values, LAST_NAME_COLUMNS)
+        if first and last:
+            name = f'{first} {last}'
     phone = column_value(headers, values, PHONE_COLUMNS)
     address = column_value(headers, values, ADDRESS_COLUMNS)
     digits = re.sub(r'[^0-9]', '', phone)
@@ -143,8 +228,20 @@ def inspect_record(headers, values, evidence):
         evidence.delivery_records.add((name.casefold(), digits, address.casefold()))
     salary = column_value(headers, values, SALARY_COLUMNS)
     bank = column_value(headers, values, BANK_COLUMNS)
-    if name and re.fullmatch(r'[0-9]+(?:\.[0-9]{1,2})?', salary.replace(',', '')) and re.fullmatch(r'[0-9 -]{8,34}', bank):
-        evidence.payroll_records.add((name.casefold(), salary, bank))
+    amount = AMOUNT.fullmatch(salary)
+    if name and amount and bank and re.fullmatch(r'[0-9]{8,34}', re.sub(r'[ -]', '', bank)):
+        evidence.payroll_records.add((name.casefold(), amount[1].replace(',', ''), bank))
+
+
+def is_sensitive_header(columns):
+    if len(columns) < 2:
+        return False
+    fields = set(columns)
+    if any(credential_kind(column) for column in columns):
+        return len(columns) > 2 or not credential_kind(columns[0]) or columns[1] in ACCOUNT_COLUMNS
+    named = bool(fields & NAME_COLUMNS or (fields & FIRST_NAME_COLUMNS and fields & LAST_NAME_COLUMNS))
+    return named and bool((fields & PHONE_COLUMNS and fields & ADDRESS_COLUMNS)
+                          or (fields & SALARY_COLUMNS and fields & BANK_COLUMNS))
 
 
 def table_text(rows, evidence):
@@ -153,9 +250,12 @@ def table_text(rows, evidence):
         values = [str(value) if value is not None else '' for value in row]
         if not any(value.strip() for value in values):
             continue
-        if headers is None:
-            headers = [normalized_key(value) for value in values]
-        else:
+        columns = [normalized_key(value) for value in values]
+        if columns == headers or (headers is None and is_sensitive_header(columns)):
+            headers = columns
+            yield from (value for value in values if value)
+            continue
+        if headers is not None:
             for header, value in zip(headers, values):
                 add_secret(evidence, header, value, literal=True)
             inspect_record(headers, values, evidence)
@@ -175,6 +275,7 @@ def detect(text, evidence=None):
     counts = {
         'distinct_email_address': len(addresses),
         'possible_secret': len(evidence.secrets),
+        'uncertain_secret': len(evidence.uncertain_secrets - evidence.secrets),
         'personal_delivery_records': len(evidence.delivery_records),
         'payroll_bank_records': len(evidence.payroll_records),
     }

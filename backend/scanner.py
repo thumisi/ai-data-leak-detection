@@ -1,7 +1,9 @@
 """Extract supported file contents and return counts without matched values."""
 
 import csv
+from collections import Counter
 from io import BytesIO, StringIO
+from itertools import islice
 import re
 from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile, ZipFile
@@ -111,6 +113,21 @@ def extract_excel(data, evidence):
         workbook.close()
 
 
+def csv_delimiter(text: str) -> str:
+    sample = text[:8192]
+    try:
+        return csv.Sniffer().sniff(sample, delimiters=',;\t').delimiter
+    except csv.Error:
+        # Title lines can make the sample irregular. Pick the separator with
+        # the most rows of the same multi-column width. Comma wins ties.
+        scores = {}
+        for delimiter in (',', ';', '\t'):
+            rows = csv.reader(StringIO(sample, newline=''), delimiter=delimiter)
+            widths = Counter(len(row) for row in islice(rows, 24) if len(row) > 1)
+            scores[delimiter] = max(widths.values(), default=0)
+        return max(scores, key=scores.get)
+
+
 def extract_text(data: bytes, extension: str, evidence=None) -> str:
     if evidence is None:
         evidence = Evidence()
@@ -121,7 +138,7 @@ def extract_text(data: bytes, extension: str, evidence=None) -> str:
                 raise UnreadableFile("Save the TXT or CSV file as UTF-8.")
             text = decoded
             if extension == ".csv":
-                rows = csv.reader(StringIO(decoded, newline=""), strict=True)
+                rows = csv.reader(StringIO(decoded, newline=""), delimiter=csv_delimiter(decoded), strict=True)
                 text = joined_text(table_text(rows, evidence))
         elif extension == ".pdf":
             text = joined_text(extract_pdf(data))
