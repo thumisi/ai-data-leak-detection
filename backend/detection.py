@@ -56,7 +56,25 @@ SALARY_COLUMNS = {'salary', 'monthly salary', 'net salary', 'net pay', 'wages'}
 BANK_COLUMNS = {'bank account', 'account number', 'bank account number'}
 ACCOUNT_COLUMNS = {'user', 'username', 'login', 'account', 'email', 'service', 'system'}
 AMOUNT = re.compile(r"(?:[₹$€£]|INR|USD|EUR|GBP)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(?:INR|USD|EUR|GBP)?", re.I)
+# =========================================================
+# NEW: CREDIT/DEBIT CARD DETECTION
+# =========================================================
 
+CARD_NUMBER = re.compile(
+    r'(?<!\d)(?:\d[ -]?){13,19}(?!\d)'
+)
+
+
+# =========================================================
+# NEW: COMPANY CONFIDENTIAL INFORMATION DETECTION
+# =========================================================
+
+CONFIDENTIAL_KEYWORDS = re.compile(
+    r'\b(?:confidential|company secret|trade secret|'
+    r'proprietary information|internal use only|'
+    r'restricted document|classified company data)\b',
+    re.IGNORECASE
+)
 
 @dataclass
 class Evidence:
@@ -272,11 +290,63 @@ def detect(text, evidence=None):
     # The user:password@host part of a connection URL is not a contact address.
     contact_text = CONNECTION_PASSWORD.sub('', text)
     addresses = {match.group().casefold() for match in EMAIL_ADDRESS.finditer(contact_text)}
+    # NEW: Calculate additional sensitive data counts.
+    additional_counts = detect_additional_sensitive_data(text)
     counts = {
         'distinct_email_address': len(addresses),
         'possible_secret': len(evidence.secrets),
         'uncertain_secret': len(evidence.uncertain_secrets - evidence.secrets),
         'personal_delivery_records': len(evidence.delivery_records),
         'payroll_bank_records': len(evidence.payroll_records),
+        **additional_counts,
     }
+
+
     return [{'category': category, 'count': count} for category, count in counts.items() if count]
+ # =========================================================
+# NEW: CREDIT/DEBIT CARD VALIDATION USING LUHN CHECKSUM
+# =========================================================
+
+def is_valid_card_number(value):
+    digits = re.sub(r'\D', '', value)
+
+    if not 13 <= len(digits) <= 19:
+        return False
+
+    total = 0
+
+    for index, digit in enumerate(digits[::-1]):
+        number = int(digit)
+
+        if index % 2 == 1:
+            number *= 2
+
+            if number > 9:
+                number -= 9
+
+        total += number
+
+    return total % 10 == 0
+
+
+# =========================================================
+# NEW: ADDITIONAL SENSITIVE DATA DETECTION
+# =========================================================
+
+def detect_additional_sensitive_data(text):
+
+    card_numbers = {
+        match.group(0)
+        for match in CARD_NUMBER.finditer(text)
+        if is_valid_card_number(match.group(0))
+    }
+
+    confidential_matches = {
+        match.group(0).casefold()
+        for match in CONFIDENTIAL_KEYWORDS.finditer(text)
+    }
+
+    return {
+        'credit_debit_card': len(card_numbers),
+        'company_confidential_information': len(confidential_matches),
+    }
