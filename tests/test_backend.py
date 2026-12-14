@@ -444,6 +444,37 @@ def test_structured_findings_reach_saved_policy(client, contents, score, action)
     assert client.get(f"/api/scans/{scan['id']}/transfer-policy", headers=headers).json()['action'] == action
 
 
+@pytest.mark.parametrize('filename,contents,expected_findings,score,action', [
+    ('payment.txt', 'Card: 4111111111111111\nSame card: 4111-1111-1111-1111\n'
+     'Same card again: 4111 1111 1111 1111',
+     {'credit_debit_card': 1}, 60, 'block'),
+    ('payments.csv', 'Name,Payment card\nSample User,4111111111111111\n'
+     'Another User,378282246310005',
+     {'credit_debit_card': 2}, 100, 'block'),
+    ('reference.txt', 'Reference: 0000000000000000\nInvalid card: 4111111111111112\n'
+     'Long reference: 4111-1111-1111-1111-0000',
+     {}, 0, 'allow'),
+    ('forecast.txt', 'Title: Q3 projections\nClassification: Company confidential\n'
+     'Internal use only. Finance estimates are attached.',
+     {'company_confidential_information': 1}, 40, 'warn'),
+    ('guide.txt', 'This public guide explains how to label a document as confidential.\n'
+     'Confidential documents should be labelled before filing.',
+     {}, 0, 'allow'),
+])
+def test_payment_cards_and_confidential_markings_reach_saved_policy(
+    client, filename, contents, expected_findings, score, action,
+):
+    headers = {'Authorization': 'Bearer ' + token_for(client)}
+    scan = upload_scan(client, headers, contents, filename)
+    assert {item['category']: item['count'] for item in scan['findings']} == expected_findings
+    assert scan['risk']['score'] == score
+    assert client.get(f"/api/scans/{scan['id']}", headers=headers).json() == scan
+    policy = client.get(f"/api/scans/{scan['id']}/transfer-policy", headers=headers)
+    assert policy.status_code == 200
+    assert policy.json()['action'] == action
+    assert policy.json()['risk'] == scan['risk']
+
+
 def test_admin_review_persists_across_accounts_and_keeps_policy(client):
     employee = {'Authorization': 'Bearer ' + token_for(client)}
     admin = {'Authorization': 'Bearer ' + token_for(client, {

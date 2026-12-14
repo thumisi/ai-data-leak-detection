@@ -7,6 +7,8 @@ RULES = {
     "uncertain_secret": ("Credential-like value under an ambiguous label", 40, 40),
     "personal_delivery_records": ("Named delivery records with phone numbers and addresses", 40, 40),
     "payroll_bank_records": ("Named payroll records with salary and bank details", 60, 60),
+    "credit_debit_card": ("Payment card numbers passing the checksum", 60, 100),
+    "company_confidential_information": ("Document confidentiality marking", 40, 40),
 }
 EMAIL_WARN_COUNT = 5
 EMAIL_BLOCK_COUNT = 100
