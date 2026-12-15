@@ -17,18 +17,18 @@ If PowerShell blocks the script, run `powershell -NoProfile -ExecutionPolicy Byp
 ## Scan a file
 
 1. Choose **Register** to create an account, then **Sign in**.
-2. Open **File Scan** and choose a file up to 1 MiB. Save TXT and CSV as UTF-8. PDFs require extractable text. Image-only PDFs need OCR.
-3. Click **Scan file** to see its score and findings. Open **View saved risk assessment** to revisit the same result.
+2. Open **File Scan** and choose one or more files up to 1 MiB each. Save TXT and CSV as UTF-8. PDFs require extractable text. Image-only PDFs need OCR.
+3. Click **Scan files**. Each successful scan has its own score, findings and saved assessment. Files that cannot be scanned show an error beside their filename.
 
 **Overview** summarizes your latest 20 completed scans and links to your five most recent assessments. **Scan History** lists your completed scans, newest first. Select a filename to reopen its risk assessment and activity alert. You can export the scans loaded in that list as a CSV.
 
 The **Unusual activity** alert appears when the account finishes at least 10 scans within a rolling five-minute window. The alert uses completed scans and has no effect on the file risk score.
 
-For a quick check, scan a TXT file containing `Contact example@example.com` for a score of 5, or `{"password": "fictional-example"}` for a score of 60. Five different email addresses in any supported document produce a score of 40. Column headings and names are optional.
+For a quick check, scan a TXT file containing `Contact example@example.com` for a score of 5, or `{"password": "fictional-example"}` for a score of 80. Five different email addresses in any supported document produce a score of 40. Column headings and names are optional.
 
 ## Policy checks and incident reviews
 
-Open **Transfer Policy** from the sidebar or from a saved risk assessment. Select one of your scans to check the server’s policy. Scores of 0–30 return **Allow**, 31–59 return **Warn**, and 60–100 return **Block**. Email scoring uses distinct addresses, compared case-insensitively. One to four addresses contribute 5 points each, 5–99 contribute 40 points, and 100 or more contribute 60 points. Each distinct possible secret contributes 60 points, up to the overall 100-point maximum. These are configurable-in-code policy thresholds chosen for this project.
+Open **Transfer Policy** from the sidebar or from a saved risk assessment. Select one of your scans to check the server’s policy. Scores of 0–59 return **Allow**, 60–79 return **Warn**, and 80–100 return **Block**. These ranges apply to existing saved scores too. A 65-point scan returns Warn and still appears in the High-risk incident queue. Email scoring uses distinct addresses, compared case-insensitively. One to four addresses contribute 5 points each, 5–99 contribute 40 points, and 100 or more contribute 60 points. Each distinct stronger credential finding, such as a password or private API key, contributes 80 points, up to the overall 100-point maximum. A checksum-matching card starts at 60 points. A confidentiality marking adds 40 points.
 
 Credential detection recognises nested JSON keys in formats such as `dbPassword`, XML credential elements and attributes, password-bearing URLs and ODBC connection strings, and HTTP Bearer and Basic authorization headers. It also checks common assignments and direct password statements. CSV and Excel retain column context for password columns and setting/value exports.
 
@@ -36,7 +36,7 @@ Blank fields, comments after empty assignments, explicit placeholders, shell var
 
 Structured CSV and Excel tables with a name, a phone number, and a delivery address contribute 40 points. Tables combining a name, salary, and bank account contribute 60 points. The scanner recognises headings after title rows, split first and last names, and common currency prefixes on salaries. CSV imports accept comma, semicolon, or tab separators. Scan a file again to apply the latest scoring rules to it. File transfers happen outside this app.
 
-Administrators can open **Admin Dashboard** from the sidebar to see recent incident counts and review saved High and Critical scans across accounts. Open an incident to see its findings, choose **Confirmed**, **False alarm**, or **Resolved**, and optionally leave a note. The review is saved with the scan. Policy checks continue to use the scan’s score.
+Administrators can open **Admin Dashboard** from the sidebar to see recent incident counts and review saved High and Critical scans across accounts. Open an incident to see its findings, choose **Confirmed**, **False alarm**, or **Resolved**, and optionally leave a note. The review is saved with the scan. Open your own flagged scan in **Risk Analysis** to see whether it needs review or has been marked Confirmed, False alarm, or Resolved. Review notes are visible in the Admin Dashboard. Policy checks continue to use the scan’s score.
 
 The API checks the signed-in account on every scan and review route. Scan history, saved assessments, activity, and policy checks are scoped to the owner, including for administrators. The administrator queue exposes only High and Critical incident summaries and reviews. Sign-in, registration, and provider configuration are public so users can open the app before signing in.
 

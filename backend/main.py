@@ -323,8 +323,16 @@ def read_scan(
     db: Session = Depends(get_db),
 ):
     if USE_SUPABASE:
-        return supabase_backend.read_scan(user["id"], scan_id)
-    return scan_response(*get_owned_scan(db, user.id, scan_id))
+        scan = schemas.ScanResponse.model_validate(supabase_backend.read_scan(user["id"], scan_id))
+    else:
+        scan = scan_response(*get_owned_scan(db, user.id, scan_id))
+
+    if scan.risk.level in risk.INCIDENT_LEVELS:
+        scan.review_status = (
+            supabase_backend.read_review_status(scan.id) if USE_SUPABASE
+            else db.query(models.IncidentReview.status).filter_by(scan_id=scan.id).scalar()
+        )
+    return scan
 
 
 def get_owned_scan(db: Session, owner_id: int, scan_id: int):
@@ -379,7 +387,7 @@ def transfer_policy(scan_id: ScanId, user=Depends(get_current_user), db: Session
         scan = supabase_backend.read_scan(user["id"], scan_id)
     else:
         scan = scan_response(*get_owned_scan(db, user.id, scan_id)).model_dump()
-    action = risk.TRANSFER_ACTIONS[scan["risk"]["level"]]
+    action = risk.transfer_action(scan["risk"]["score"])
     return {"filename": scan["filename"], "action": action, "risk": scan["risk"]}
 
 

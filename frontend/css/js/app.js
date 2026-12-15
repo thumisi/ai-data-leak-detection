@@ -7,7 +7,7 @@
   const signInPath = adminArea ? "admin-login.html" : "login.html";
   const sessionKey = "team-dlp-session-v1";
   const themeKey = "team-dlp-theme";
-  const themes = ["dark", "slate", "light"];
+  const themes = ["dark", "light"];
   let token;
 
   function setTheme(theme) {
@@ -95,7 +95,7 @@
           <p class="intro-copy">Scan documents for exposed credentials and contact lists, plus delivery and payroll records in spreadsheets. See which findings contribute to the risk score.</p>
           <dl class="facts">
             <div><dt>File formats</dt><dd>5</dd></div>
-            <div><dt>Upload limit</dt><dd>1 MiB</dd></div>
+            <div><dt>Limit per file</dt><dd>1 MiB</dd></div>
             <div><dt>Score range</dt><dd>0–100</dd></div>
           </dl>
         </section>
@@ -242,60 +242,80 @@
       </header>
       <div class="work-grid">
         <section class="panel" aria-labelledby="scan-title">
-          <div class="panel-heading"><h2 id="scan-title">Upload a document</h2></div>
-          <p class="help">Supported formats are TXT, CSV, PDF, Word (DOCX), and Excel (XLSX). PDFs need selectable text.</p>
+          <div class="panel-heading"><h2 id="scan-title">Upload documents</h2></div>
+          <p class="help">Supported formats are TXT, CSV, PDF, DOCX and XLSX.</p>
           <form id="backend-scan-form">
-            <label class="file-field" for="fileInput">Choose a file <small>Up to 1 MiB</small></label>
-            <input id="fileInput" name="file" type="file" accept=".txt,.csv,.pdf,.docx,.xlsx" required>
-            <button class="button button-primary" type="submit">Scan file</button>
+            <label class="file-field" for="fileInput">Choose files <small>Up to 1 MiB per file</small></label>
+            <input id="fileInput" name="file" type="file" accept=".txt,.csv,.pdf,.docx,.xlsx" multiple required>
+            <button class="button button-primary" type="submit">Scan files</button>
           </form>
         </section>
         <section class="panel result-panel" aria-labelledby="result-title">
-          <div class="panel-heading"><h2 id="result-title">Scan result</h2></div>
-          <div id="backend-scan-status" role="status" aria-atomic="true">
-            <p class="help">Your score and findings will appear here after you scan a file.</p>
-          </div>
-          <a class="button button-secondary" id="saved-scan" hidden>View saved risk assessment</a>
+          <div class="panel-heading"><h2 id="result-title">Scan results</h2></div>
+          <p class="help" id="scan-progress" role="status">Each file gets its own score and findings.</p>
+          <div id="backend-scan-status"></div>
           <aside class="activity-alert" id="activity-alert" role="status" hidden></aside>
         </section>
       </div>`;
 
     const form = $("#backend-scan-form");
-    const status = $("#backend-scan-status");
-    const savedScan = $("#saved-scan");
+    const results = $("#backend-scan-status");
+    const progress = $("#scan-progress");
     const button = form.querySelector("button");
     const input = $("#fileInput");
-    const idle = status.innerHTML;
+
+    function resetResults() {
+      results.replaceChildren();
+      $("#activity-alert").hidden = true;
+    }
 
     input.addEventListener("change", () => {
-      status.innerHTML = idle;
-      savedScan.hidden = true;
-      $("#activity-alert").hidden = true;
+      resetResults();
+      const count = input.files.length;
+      progress.textContent = count
+        ? `${count} ${count === 1 ? "file" : "files"} selected.`
+        : "Each file gets its own score and findings.";
     });
 
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      if (button.disabled) return;
-      const file = input.files[0];
-      savedScan.hidden = true;
-      $("#activity-alert").hidden = true;
-      if (!file || !/\.(txt|csv|pdf|docx|xlsx)$/i.test(file.name) || !file.size || file.size > 1048576) {
-        status.textContent = "Choose a non-empty TXT, CSV, PDF, DOCX, or XLSX file up to 1 MiB.";
-        return;
-      }
+      if (button.disabled || !input.files.length) return;
+      const files = Array.from(input.files);
       input.disabled = button.disabled = true;
-      status.textContent = "Scanning…";
+      resetResults();
+      let savedCount = 0;
+      let latestScanId;
       try {
-        const query = new URLSearchParams({ filename: file.name });
-        const result = await api("/api/scans?" + query, {
-          method: "POST", data: file, authenticated: true,
-        });
-        renderRisk(status, result);
-        savedScan.href = "risk-analysis.html?" + new URLSearchParams({ scan: result.id });
-        savedScan.hidden = false;
-        await showActivityAlert(result.id);
-      } catch (error) {
-        status.textContent = error.message;
+        for (const [index, file] of files.entries()) {
+          if (!token) break;
+          progress.textContent = `Scanning file ${index + 1} of ${files.length}…`;
+          const row = document.createElement("article");
+          row.className = "scan-result";
+          results.append(row);
+          try {
+            if (!/\.(txt|csv|pdf|docx|xlsx)$/i.test(file.name) || !file.size || file.size > 1048576) {
+              throw new Error("Choose a non-empty TXT, CSV, PDF, DOCX or XLSX file up to 1 MiB.");
+            }
+            const query = new URLSearchParams({ filename: file.name });
+            const result = await api("/api/scans?" + query, {
+              method: "POST", data: file, authenticated: true,
+            });
+            latestScanId = result.id;
+            savedCount++;
+            renderRisk(row, result);
+            const link = document.createElement("a");
+            link.className = "button button-secondary result-action";
+            link.href = "risk-analysis.html?" + new URLSearchParams({ scan: result.id });
+            link.textContent = "View saved risk assessment";
+            link.setAttribute("aria-label", `View saved risk assessment for ${result.filename}`);
+            row.append(link);
+          } catch (error) {
+            row.innerHTML = `<p class="filename">${escapeHtml(file.name)}</p><p class="help">${escapeHtml(error.message)}</p>`;
+          }
+        }
+        if (!token) return;
+        progress.textContent = `${savedCount} of ${files.length} ${files.length === 1 ? "file" : "files"} scanned.`;
+        if (latestScanId !== undefined) await showActivityAlert(latestScanId);
       } finally {
         input.disabled = button.disabled = false;
       }
@@ -323,7 +343,14 @@
       return;
     }
     try {
-      renderRisk(target, await api("/api/scans/" + id, { authenticated: true }));
+      const scan = await api("/api/scans/" + id, { authenticated: true });
+      renderRisk(target, scan);
+      if (["High", "Critical"].includes(scan.risk.level)) {
+        const status = document.createElement("p");
+        status.className = "help";
+        status.textContent = "Incident review: " + (reviewLabels[scan.review_status] ?? "Needs review");
+        target.append(status);
+      }
       const policyLink = $("#scan-policy");
       policyLink.href = "transfer.html?" + new URLSearchParams({ scan: id });
       policyLink.hidden = false;
@@ -508,7 +535,7 @@
             </div>
             <p class="status" id="transfer-options-status" role="status">Loading your scans…</p>
           </form>
-          <p class="help transfer-scope">This check uses the saved risk score. File transfers happen outside this app.</p>
+          <p class="help transfer-scope">Allow below 60, Warn from 60 to 79, and Block from 80. File transfers happen outside this app.</p>
         </section>
         <section class="panel result-panel" aria-labelledby="decision-title">
           <div class="panel-heading"><h2 id="decision-title">Policy decision</h2></div>
@@ -564,9 +591,9 @@
       try {
         const decision = await api(`/api/scans/${requestedScan}/transfer-policy`, { authenticated: true });
         const actions = {
-          allow: ["Allow", "The saved score is within the low-risk range."],
-          warn: ["Warn", "Review the findings before sharing this file."],
-          block: ["Block", "Keep the file from being shared under this policy."],
+          allow: ["Allow", "The saved score is below 60."],
+          warn: ["Warn", "The saved score is 60 to 79. Review the findings before sharing this file."],
+          block: ["Block", "The saved score is 80 or higher. Do not share this file."],
         };
         const [label, explanation] = actions[decision.action];
         renderRisk(result, decision);
