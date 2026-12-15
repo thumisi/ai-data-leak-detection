@@ -1,13 +1,27 @@
 """Explainable risk policy for the file scanner."""
 
+
 RULES = {
     "email_address": ("Email address matches", 5, 30),
     "contact_list": ("Contact records with names and email addresses", 40, 40),
     "possible_secret": ("Possible secret matches", 60, 100),
     "uncertain_secret": ("Credential-like value under an ambiguous label", 40, 40),
-    "personal_delivery_records": ("Named delivery records with phone numbers and addresses", 40, 40),
-    "payroll_bank_records": ("Named payroll records with salary and bank details", 60, 60),
+    "personal_delivery_records": (
+        "Named delivery records with phone numbers and addresses", 40, 40
+    ),
+    "payroll_bank_records": (
+        "Named payroll records with salary and bank details", 60, 60
+    ),
+
+    # Additional sensitive data categories
+    "credit_debit_card": (
+        "Credit/debit card numbers detected", 60, 100
+    ),
+    "company_confidential_information": (
+        "Company confidential information indicators detected", 30, 60
+    ),
 }
+
 EMAIL_WARN_COUNT = 5
 EMAIL_BLOCK_COUNT = 100
 
@@ -32,7 +46,7 @@ def assess(findings, *, legacy=False):
         if category not in RULES or (category == "email_address" and has_contact_list):
             continue
         label, weight, cap = RULES[category]
-        if category == "email_address" and legacy:
+        if category == "email_address"  and legacy:
             weight = 10
         points = min(count * weight, cap)
         reasons.append({"label": label, "count": count, "points": points})

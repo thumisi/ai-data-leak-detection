@@ -307,6 +307,7 @@ def detect(text, evidence=None):
 # NEW: CREDIT/DEBIT CARD VALIDATION USING LUHN CHECKSUM
 # =========================================================
 
+
 def is_valid_card_number(value):
     digits = re.sub(r'\D', '', value)
 
@@ -329,24 +330,31 @@ def is_valid_card_number(value):
     return total % 10 == 0
 
 
+
 # =========================================================
 # NEW: ADDITIONAL SENSITIVE DATA DETECTION
 # =========================================================
 
+
+
 def detect_additional_sensitive_data(text):
 
+    # Normalize card numbers to digits before counting.
+    # This prevents the same card number with different
+    # spaces or hyphens from being counted multiple times.
     card_numbers = {
-        match.group(0)
+        re.sub(r'\D', '', match.group(0))
         for match in CARD_NUMBER.finditer(text)
         if is_valid_card_number(match.group(0))
     }
 
+    # Count distinct confidential indicators.
     confidential_matches = {
-        match.group(0).casefold()
+        re.sub(r'\s+', ' ', match.group(0)).strip().casefold()
         for match in CONFIDENTIAL_KEYWORDS.finditer(text)
     }
 
     return {
-        'credit_debit_card': len(card_numbers),
-        'company_confidential_information': len(confidential_matches),
+        "credit_debit_card": len(card_numbers),
+        "company_confidential_information": len(confidential_matches)
     }
