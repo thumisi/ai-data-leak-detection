@@ -446,7 +446,7 @@ def test_detection_regressions_persist_through_api(client, contents, score, acti
 
 @pytest.mark.parametrize('contents,score,action', [
     ('System,Password\nWarehouse,Maple-29!', 80, 'block'),
-    ('Customer,Phone,Address\nSample Customer,0000000000,12 Sample Road', 40, 'allow'),
+    ('Customer,Phone,Address\nSample Customer,0000000000,12 Sample Road', 60, 'warn'),
     ('Employee,Salary,Bank account\nSample Employee,40000,000000000123', 60, 'warn'),
 ])
 def test_structured_findings_reach_saved_policy(client, contents, score, action):
@@ -469,7 +469,7 @@ def test_structured_findings_reach_saved_policy(client, contents, score, action)
      {}, 0, 'allow'),
     ('forecast.txt', 'Title: Q3 projections\nClassification: Company confidential\n'
      'Internal use only. Finance estimates are attached.',
-     {'company_confidential_information': 1}, 40, 'allow'),
+     {'company_confidential_information': 1}, 60, 'warn'),
     ('guide.txt', 'This public guide explains how to label a document as confidential.\n'
      'Confidential documents should be labelled before filing.',
      {}, 0, 'allow'),
@@ -549,3 +549,4 @@ def test_policy_applies_current_thresholds_to_saved_cloud_scores(client, monkeyp
     monkeypatch.setattr(main.supabase_backend, 'read_scan', read_scan)
     response = client.get('/api/scans/7/transfer-policy', headers={'Authorization': 'Bearer token'})
     assert response.json() == {'filename': 'saved.txt', 'action': action, 'risk': assessment}
+

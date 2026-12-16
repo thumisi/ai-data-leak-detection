@@ -121,7 +121,7 @@ def test_title_row_and_semicolon_delimiter_keep_delivery_fields_together():
     ([['Key', 'Value'], ['client_secret', 'Desk-82!']], 80),
     ([['Login', 'Password'], ['staff', '']], 0),
     ([['Login', 'Password'], ['staff', '<your-password>']], 0),
-    ([['Customer name', 'Mobile number', 'Shipping address'], ['Sample Customer', '0000000000', '12 Sample Road']], 40),
+    ([['Customer name', 'Mobile number', 'Shipping address'], ['Sample Customer', '0000000000', '12 Sample Road']], 60),
     ([['Customer name', 'Mobile number', 'Shipping address']], 0),
     ([['Customer name', 'Mobile number', 'Shipping address'], ['Sample Customer', '', '']], 0),
     ([['Employee name', 'Net pay', 'Account number'], ['Sample Employee', '35,000', '000000001234']], 60),

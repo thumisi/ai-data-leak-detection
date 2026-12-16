@@ -301,6 +301,9 @@ def detect(text, evidence=None):
         'company_confidential_information': int(bool(CONFIDENTIAL_MARKING.search(text))),
     }
     return [{'category': category, 'count': count} for category, count in counts.items() if count]
+# =========================================================
+# CREDIT/DEBIT CARD VALIDATION USING LUHN CHECKSUM
+# =========================================================
 
 
 def is_valid_card_number(digits):
@@ -316,3 +319,35 @@ def is_valid_card_number(digits):
                 number -= 9
         total += number
     return total % 10 == 0
+
+
+# =========================================================
+# ADDITIONAL SENSITIVE DATA DETECTION
+# =========================================================
+
+def detect_additional_sensitive_data(text):
+    """Return counts for additional sensitive-data categories.
+
+    CHANGED: Use the existing CONFIDENTIAL_MARKING regex. The previous
+    version referenced CONFIDENTIAL_KEYWORDS, which was never defined.
+    Card numbers are normalized before Luhn validation so spaces and
+    hyphens are handled consistently with detect().
+    """
+    card_numbers = set()
+    for match in CARD_NUMBER.finditer(text):
+        raw_number = match.group(0)
+        if match.end() - match.start() > 37:
+            continue
+        digits = raw_number.replace(' ', '').replace('-', '')
+        if is_valid_card_number(digits):
+            card_numbers.add(digits)
+
+    confidential_matches = {
+        match.group(0).casefold()
+        for match in CONFIDENTIAL_MARKING.finditer(text)
+    }
+
+    return {
+        'credit_debit_card': len(card_numbers),
+        'company_confidential_information': len(confidential_matches),
+    }
