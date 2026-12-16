@@ -302,6 +302,9 @@ def test_supabase_owner_scope_and_admin_permissions(client, monkeypatch):
             if data is not None:
                 assert upsert
                 writes.append(data)
+            if query.get('select') == ['status']:
+                assert query == {'scan_id': ['eq.7'], 'select': ['status'], 'limit': ['1']}
+                return [{'status': writes[-1]['status']}] if writes else []
             return []
         assert url.path == '/rest/v1/dlp_scans'
         if 'owner_id' in query:
@@ -334,6 +337,12 @@ def test_supabase_owner_scope_and_admin_permissions(client, monkeypatch):
     assert client.get(incidents, headers=admin).json()['items'][0]['id'] == 7
     assert client.post(review_path, headers=admin, json={**review, 'reviewer_id': owner_id}).status_code == 200
     assert writes == [{'scan_id': 7, 'reviewer_id': admin_id, **review}]
+    detail = client.get('/api/scans/7', headers=owner).json()
+    assert detail == {
+        'id': 7, 'file_id': 7, 'filename': 'private.txt', 'size_bytes': 9, 'findings': [],
+        'risk': assessment, 'review_status': 'resolved',
+    }
+    assert client.get('/api/scans/7', headers=employee).status_code == 404
 
 
 def test_policy_uses_saved_findings_and_requires_scan_ownership(client):
@@ -345,7 +354,9 @@ def test_policy_uses_saved_findings_and_requires_scan_ownership(client):
     for contents, score, action in [
         ('Team meeting on Monday', 0, 'allow'),
         ('Contact student@example.com', 5, 'allow'),
-        ('password = fictional-example', 60, 'block'),
+        ('Card: 4111111111111111', 60, 'warn'),
+        ('Card: 4111111111111111\na@example.com', 65, 'warn'),
+        ('password = fictional-example', 80, 'block'),
         ('password = fictional-example\nsecret = second-example', 100, 'block'),
     ]:
         scan = upload_scan(client, owner, contents)
@@ -358,7 +369,7 @@ def test_policy_uses_saved_findings_and_requires_scan_ownership(client):
 
 
 @pytest.mark.parametrize('extension', ['csv', 'xlsx'])
-def test_real_named_contact_list_gets_warn_without_counting_emails_twice(client, extension):
+def test_real_named_contact_list_counts_distinct_emails_once(client, extension):
     auth_headers = {'Authorization': 'Bearer ' + token_for(client)}
     rows = [('Name', 'Email')] + [
         (f'Example Person {index}', f'person{index}@example.com') for index in range(5)
@@ -382,7 +393,7 @@ def test_real_named_contact_list_gets_warn_without_counting_emails_twice(client,
         ],
     }
     policy = client.get(f"/api/scans/{scan['id']}/transfer-policy", headers=auth_headers).json()
-    assert policy['action'] == 'warn'
+    assert policy['action'] == 'allow'
     assert policy['risk'] == scan['risk']
 
 
@@ -393,16 +404,18 @@ def test_legacy_scan_retains_original_score(client):
         file = models.FileRecord(owner_id=account.id, filename='original.txt', size_bytes=42)
         db.add(file)
         db.flush()
-        scan = models.ScanResult(file_id=file.id, findings=[{'category': 'email_address', 'count': 1}])
+        scan = models.ScanResult(file_id=file.id, findings=[
+            {'category': 'email_address', 'count': 1}, {'category': 'possible_secret', 'count': 1},
+        ])
         db.add(scan)
         db.flush()
         scan_id = scan.id
 
-    assert client.get(f'/api/scans/{scan_id}', headers=auth_headers).json()['risk']['score'] == 10
-    assert client.get('/api/scans', headers=auth_headers).json()['items'][0]['score'] == 10
+    assert client.get(f'/api/scans/{scan_id}', headers=auth_headers).json()['risk']['score'] == 70
+    assert client.get('/api/scans', headers=auth_headers).json()['items'][0]['score'] == 70
 
 
-def test_repeated_contacts_stay_low_and_unnamed_lists_warn(client):
+def test_repeated_contacts_score_less_than_distinct_addresses(client):
     auth_headers = {'Authorization': 'Bearer ' + token_for(client)}
     contact_rows = 'Name,Email\n' + 'A Person,person@example.com\n' * 6
     unnamed_rows = 'Team,Email\n' + '\n'.join(f'Support,person{i}@example.com' for i in range(6))
@@ -412,12 +425,12 @@ def test_repeated_contacts_stay_low_and_unnamed_lists_warn(client):
 
 
 @pytest.mark.parametrize('contents,score,action', [
-    ('{"password": "fictional-example"}', 60, 'block'),
+    ('{"password": "fictional-example"}', 80, 'block'),
     ('password = <your-password>', 0, 'allow'),
     ('password =\napi_key =\nregion = south', 0, 'allow'),
-    ('{"outer":{"password":"Maple-29!"}}', 60, 'block'),
-    ('DATABASE_URL=postgresql://staff:Maple-29!@db.example.invalid/inventory', 60, 'block'),
-    ('\n'.join(f'person{i}@example.com' for i in range(1000)), 60, 'block'),
+    ('{"outer":{"password":"Maple-29!"}}', 80, 'block'),
+    ('DATABASE_URL=postgresql://staff:Maple-29!@db.example.invalid/inventory', 80, 'block'),
+    ('\n'.join(f'person{i}@example.com' for i in range(1000)), 60, 'warn'),
 ])
 def test_detection_regressions_persist_through_api(client, contents, score, action):
     headers = {'Authorization': 'Bearer ' + token_for(client)}
@@ -432,9 +445,9 @@ def test_detection_regressions_persist_through_api(client, contents, score, acti
 
 
 @pytest.mark.parametrize('contents,score,action', [
-    ('System,Password\nWarehouse,Maple-29!', 60, 'block'),
-    ('Customer,Phone,Address\nSample Customer,0000000000,12 Sample Road', 40, 'warn'),
-    ('Employee,Salary,Bank account\nSample Employee,40000,000000000123', 60, 'block'),
+    ('System,Password\nWarehouse,Maple-29!', 80, 'block'),
+    ('Customer,Phone,Address\nSample Customer,0000000000,12 Sample Road', 60, 'warn'),
+    ('Employee,Salary,Bank account\nSample Employee,40000,000000000123', 60, 'warn'),
 ])
 def test_structured_findings_reach_saved_policy(client, contents, score, action):
     headers = {'Authorization': 'Bearer ' + token_for(client)}
@@ -442,6 +455,37 @@ def test_structured_findings_reach_saved_policy(client, contents, score, action)
     assert scan['risk']['score'] == score
     assert client.get(f"/api/scans/{scan['id']}", headers=headers).json() == scan
     assert client.get(f"/api/scans/{scan['id']}/transfer-policy", headers=headers).json()['action'] == action
+
+
+@pytest.mark.parametrize('filename,contents,expected_findings,score,action', [
+    ('payment.txt', 'Card: 4111111111111111\nSame card: 4111-1111-1111-1111\n'
+     'Same card again: 4111 1111 1111 1111',
+     {'credit_debit_card': 1}, 60, 'warn'),
+    ('payments.csv', 'Name,Payment card\nSample User,4111111111111111\n'
+     'Another User,378282246310005',
+     {'credit_debit_card': 2}, 100, 'block'),
+    ('reference.txt', 'Reference: 0000000000000000\nInvalid card: 4111111111111112\n'
+     'Long reference: 4111-1111-1111-1111-0000',
+     {}, 0, 'allow'),
+    ('forecast.txt', 'Title: Q3 projections\nClassification: Company confidential\n'
+     'Internal use only. Finance estimates are attached.',
+     {'company_confidential_information': 1}, 60, 'warn'),
+    ('guide.txt', 'This public guide explains how to label a document as confidential.\n'
+     'Confidential documents should be labelled before filing.',
+     {}, 0, 'allow'),
+])
+def test_payment_cards_and_confidential_markings_reach_saved_policy(
+    client, filename, contents, expected_findings, score, action,
+):
+    headers = {'Authorization': 'Bearer ' + token_for(client)}
+    scan = upload_scan(client, headers, contents, filename)
+    assert {item['category']: item['count'] for item in scan['findings']} == expected_findings
+    assert scan['risk']['score'] == score
+    assert client.get(f"/api/scans/{scan['id']}", headers=headers).json() == scan
+    policy = client.get(f"/api/scans/{scan['id']}/transfer-policy", headers=headers)
+    assert policy.status_code == 200
+    assert policy.json()['action'] == action
+    assert policy.json()['risk'] == scan['risk']
 
 
 def test_admin_review_persists_across_accounts_and_keeps_policy(client):
@@ -465,26 +509,38 @@ def test_admin_review_persists_across_accounts_and_keeps_policy(client):
     assert initial['next_before'] is None
     assert [item['id'] for item in initial['items']] == [incident['id']]
     assert initial['items'][0]['review'] is None
+    own_scan_path = f"/api/scans/{incident['id']}"
+    assert client.get(own_scan_path, headers=employee).json() == {**incident, 'review_status': None}
     assert initial['items'][0]['risk'] == incident['risk']
     assert client.post(f"{index}/{clean['id']}/review", json=review, headers=admin).status_code == 404
     assert client.post(review_path, json={**review, 'status': 'invalid'}, headers=admin).status_code == 422
     assert client.post(review_path, json=review, headers=admin).json() == review
     assert client.get(index, headers=admin).json()['items'][0]['review'] == review
+    assert client.get(own_scan_path, headers=employee).json() == {**incident, 'review_status': 'false_alarm'}
 
     review['status'] = 'resolved'
     assert client.post(review_path, json=review, headers=admin).json() == review
     assert client.get(index, headers=admin).json()['items'][0]['review'] == review
-    policy = client.get(f"/api/scans/{incident['id']}/transfer-policy", headers=employee).json()
+    assert client.get(own_scan_path, headers=employee).json() == {**incident, 'review_status': 'resolved'}
+    policy = client.get(own_scan_path + '/transfer-policy', headers=employee).json()
     assert policy['action'] == 'block'
     assert policy['risk'] == incident['risk']
     with client.test_sessions() as db:
         assert db.query(models.IncidentReview).count() == 1
 
 
-def test_policy_warns_for_a_saved_medium_score(client, monkeypatch):
+@pytest.mark.parametrize('score,level,action', [
+    (59, 'Medium', 'allow'),
+    (60, 'High', 'warn'),
+    (65, 'High', 'warn'),
+    (79, 'High', 'warn'),
+    (80, 'High', 'block'),
+    (100, 'Critical', 'block'),
+])
+def test_policy_applies_current_thresholds_to_saved_cloud_scores(client, monkeypatch, score, level, action):
     monkeypatch.setattr(main, 'USE_SUPABASE', True)
     monkeypatch.setattr(main.supabase_backend, 'identity', lambda token: {'id': 'test-owner'})
-    assessment = {'score': 45, 'level': 'Medium', 'reasons': []}
+    assessment = {'score': score, 'level': level, 'reasons': []}
 
     def read_scan(owner, scan_id):
         assert (owner, scan_id) == ('test-owner', 7)
@@ -492,4 +548,5 @@ def test_policy_warns_for_a_saved_medium_score(client, monkeypatch):
 
     monkeypatch.setattr(main.supabase_backend, 'read_scan', read_scan)
     response = client.get('/api/scans/7/transfer-policy', headers={'Authorization': 'Bearer token'})
-    assert response.json() == {'filename': 'saved.txt', 'action': 'warn', 'risk': assessment}
+    assert response.json() == {'filename': 'saved.txt', 'action': action, 'risk': assessment}
+

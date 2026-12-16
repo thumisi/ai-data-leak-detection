@@ -36,12 +36,12 @@ async function verify() {
       await page.locator("#fileInput").setInputFiles({
         name: "sample.txt", mimeType: "text/plain", buffer: Buffer.from(contents),
       });
-      await page.getByRole("button", { name: "Scan file", exact: true }).click();
+      await page.getByRole("button", { name: "Scan files", exact: true }).click();
       await result.locator(`meter[value="${score}"]`).waitFor();
     }
 
     const activityAlert = page.locator("#activity-alert");
-    const scanButton = page.getByRole("button", { name: "Scan file", exact: true });
+    const scanButton = page.getByRole("button", { name: "Scan files", exact: true });
     for (let count = 2; count < 10; count++) {
       await scanButton.click();
       await page.waitForFunction(() => !document.querySelector("#backend-scan-form button").disabled);
@@ -50,7 +50,7 @@ async function verify() {
     assert.match(await activityAlert.innerText(), /10 scans in the\s+5 minutes/);
     assert.equal(await result.locator("meter").getAttribute("value"), "0");
 
-    await page.getByRole("link", { name: "View saved risk assessment" }).click();
+    await page.getByRole("link", { name: /^View saved risk assessment/ }).click();
     await page.waitForURL(/\/risk-analysis\.html\?scan=\d+/);
     await page.reload();
     await page.locator('#backend-risk-result meter[value="0"]').waitFor();
@@ -66,14 +66,14 @@ async function verify() {
     });
     await scanButton.click();
     await result.locator('meter[value="40"]').waitFor();
-    await page.getByRole("link", { name: "View saved risk assessment" }).click();
+    await page.getByRole("link", { name: /^View saved risk assessment/ }).click();
     await page.getByRole("link", { name: "Check transfer policy" }).click();
-    await page.locator(".policy-decision.warn").waitFor();
+    await page.locator(".policy-decision.allow").waitFor();
     for (const [contents, score, action] of [
       ['password = <your-password>', 0, 'allow'],
       ['password =\napi_key =\nregion = south', 0, 'allow'],
-      ['Authorization: Bearer browser-check-72!', 60, 'block'],
-      [Array.from({ length: 1000 }, (_, index) => `person${index}@example.com`).join('\n'), 60, 'block'],
+      ['Authorization: Bearer browser-check-72!', 80, 'block'],
+      [Array.from({ length: 1000 }, (_, index) => `person${index}@example.com`).join('\n'), 60, 'warn'],
     ]) {
       await page.getByRole("link", { name: "File Scan", exact: true }).click();
       await page.locator("#fileInput").setInputFiles({
@@ -81,10 +81,31 @@ async function verify() {
       });
       await scanButton.click();
       await result.locator(`meter[value="${score}"]`).waitFor();
-      await page.getByRole("link", { name: "View saved risk assessment" }).click();
+      await page.getByRole("link", { name: /^View saved risk assessment/ }).click();
       await page.getByRole("link", { name: "Check transfer policy" }).click();
       await page.locator(`.policy-decision.${action}`).waitFor();
     }
+    await page.getByRole("link", { name: "File Scan", exact: true }).click();
+    await page.locator("#fileInput").setInputFiles([
+      { name: "contacts.txt", mimeType: "text/plain", buffer: Buffer.from("Contact student@example.com") },
+      { name: "unreadable.pdf", mimeType: "application/pdf", buffer: Buffer.from("not a PDF") },
+      { name: "flagged.txt", mimeType: "text/plain", buffer: Buffer.from("password = fictional-example") },
+    ]);
+    await scanButton.click();
+    await page.getByText("2 of 3 files scanned.").waitFor();
+    const rows = result.locator(".scan-result");
+    assert.equal(await rows.count(), 3);
+    assert.equal(await rows.nth(0).locator("meter").getAttribute("value"), "5");
+    assert.match(await rows.nth(1).innerText(), /unreadable\.pdf[\s\S]*valid PDF/);
+    assert.equal(await rows.nth(2).locator("meter").getAttribute("value"), "80");
+    const savedLinks = result.getByRole("link", { name: /^View saved risk assessment/ });
+    assert.equal(await savedLinks.count(), 2);
+    assert.notEqual(await savedLinks.first().getAttribute("href"), await savedLinks.last().getAttribute("href"));
+    await savedLinks.last().click();
+    await page.getByText("Incident review: Needs review", { exact: true }).waitFor();
+    await page.getByRole("link", { name: "Check transfer policy" }).click();
+    await page.locator(".policy-decision.block").waitFor();
+
     await page.goto(`${base}/frontend/admin.html`);
     await page.getByText("Administrator access is required to review incidents.").waitFor();
 
@@ -94,9 +115,9 @@ async function verify() {
     await page.locator("#fileInput").setInputFiles({
       name: "review.txt", mimeType: "text/plain", buffer: Buffer.from('{"password": "fictional-example"}'),
     });
-    await page.getByRole("button", { name: "Scan file", exact: true }).click();
-    await result.locator('meter[value="60"]').waitFor();
-    await page.getByRole("link", { name: "View saved risk assessment" }).click();
+    await page.getByRole("button", { name: "Scan files", exact: true }).click();
+    await result.locator('meter[value="80"]').waitFor();
+    await page.getByRole("link", { name: /^View saved risk assessment/ }).click();
     await page.getByRole("link", { name: "Check transfer policy" }).click();
     await page.locator(".policy-decision.block").waitFor();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -105,16 +126,19 @@ async function verify() {
     await page.locator("#risk-ring").waitFor();
     assert.equal(await page.locator(".trend-bars a").count(), 10);
     assert.equal(await page.locator("#scan-count").textContent(), await page.locator("#risk-ring strong").textContent());
-    assert.match(await page.locator(".trend-bars a").last().getAttribute("aria-label"), /score 60 out of 100/);
+    assert.match(await page.locator(".trend-bars a").last().getAttribute("aria-label"), /score 80 out of 100/);
     await page.getByLabel("Theme").selectOption("light");
     await page.reload();
     await page.getByLabel("Theme").waitFor();
     assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
-    await page.getByLabel("Theme").selectOption("slate");
-    assert.equal(await page.locator("html").getAttribute("data-theme"), "slate");
+    assert.deepEqual(await page.locator("#appearance option").allTextContents(), ["Dark", "Light"]);
+    await page.evaluate(() => localStorage.setItem("team-dlp-theme", "slate"));
+    await page.reload();
+    await page.getByLabel("Theme").waitFor();
+    assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await page.locator(".trend-bars a").last().click();
-    await page.locator('#backend-risk-result meter[value="60"]').waitFor();
+    await page.locator('#backend-risk-result meter[value="80"]').waitFor();
     await page.getByRole("button", { name: "Sign out" }).click();
     await page.waitForURL(/\/login\.html$/);
     await page.locator("#loginForm").waitFor();

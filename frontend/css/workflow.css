@@ -29,19 +29,6 @@
   background: var(--canvas);
 }
 
-:root[data-theme="slate"] {
-  --canvas: #192944;
-  --glow: #607f9d;
-  --shell: #263958;
-  --header: #16243d;
-  --panel: #304865;
-  --panel-tint: #3c5675;
-  --surface: #253c57;
-  --border: #59738f;
-  --muted: #c0d3e4;
-  --hover: #4b6480;
-}
-
 :root[data-theme="light"] {
   color-scheme: light;
   --canvas: #dbe9f2;
@@ -308,7 +295,8 @@ noscript { display: block; padding: 12px 24px; }
 .file-field { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 5px 12px; margin-bottom: 8px; }
 .file-field small { color: var(--muted); font-weight: 400; }
 
-.filename { color: var(--muted); font-family: "IBM Plex Mono", Consolas, monospace; font-size: .88rem; }
+.scan-result + .scan-result { margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--border); }
+.filename { overflow-wrap: anywhere; color: var(--muted); font-family: "IBM Plex Mono", Consolas, monospace; font-size: .88rem; }
 .score-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .score { margin: 0; font: 800 clamp(2rem, 6vw, 3.25rem)/1.2 "IBM Plex Mono", Consolas, monospace; }
 .score small { color: var(--muted); font-size: .38em; }
@@ -326,7 +314,7 @@ meter::-moz-meter-bar { background: var(--risk-tone, var(--accent-fill)); }
 .findings strong { display: block; font-size: .9rem; }
 .findings li div span { color: var(--muted); font-size: .8rem; }
 .points { flex-shrink: 0; color: var(--accent); font: 650 .82rem "IBM Plex Mono", Consolas, monospace; }
-#saved-scan, .result-action { margin-top: 18px; }
+.result-action { margin-top: 18px; }
 .activity-alert {
   margin-top: 18px;
   padding: 12px 14px;

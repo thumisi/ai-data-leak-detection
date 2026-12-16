@@ -133,6 +133,13 @@ def read_scan(owner_id, scan_id):
     return scan_response(read_scan_row(owner_id, scan_id, "id,filename,size_bytes,findings,risk"))
 
 
+def read_review_status(scan_id):
+    # The caller must first verify that the signed-in user owns the scan.
+    query = urlencode({"scan_id": f"eq.{scan_id}", "select": "status", "limit": 1})
+    rows = request("/rest/v1/dlp_incident_reviews?" + query, storage=True)
+    return rows[0]["status"] if rows else None
+
+
 def count_recent_scans(owner_id, scan_id, window):
     row = read_scan_row(owner_id, scan_id, "created_at")
     end = datetime.fromisoformat(row["created_at"])

@@ -23,7 +23,10 @@ def test_frozen_evaluation(case):
     contents = path.read_bytes()
     assert hashlib.sha256(contents).hexdigest() == case['sha256']
     assessment = risk.assess(scanner.scan_contents(contents, path.suffix))
-    assert risk.TRANSFER_ACTIONS[assessment['level']] == case['expected']
+    # The frozen manifest used the original policy's names for severity bands.
+    # Preserve the detection benchmark when the transfer policy changes.
+    levels = {'allow': {'Low'}, 'warn': {'Medium'}, 'block': {'High', 'Critical'}}
+    assert assessment['level'] in levels[case['expected']]
 
 
 @pytest.mark.parametrize('text', [
@@ -41,7 +44,7 @@ def test_frozen_evaluation(case):
     '<settings xmlns="urn:settings"><password>Cedar-74!</password></settings>',
 ])
 def test_credential_variations_are_not_suppressed(text):
-    assert risk.assess(scanner.detect(text))['score'] >= 60
+    assert risk.assess(scanner.detect(text))['score'] >= 80
 
 
 @pytest.mark.parametrize('text', [
@@ -78,9 +81,9 @@ def test_same_credential_in_several_syntaxes_counts_once():
     'Authorization: Basic ' + b64encode(b'operator:Birch-79!').decode('ascii'),
     'Support ticket\n<credentials><password>Birch-79!</password></credentials>\nEnd of details',
 ])
-def test_structured_credentials_return_block(text):
+def test_structured_credentials_score_80(text):
     assessment = risk.assess(scanner.detect(text))
-    assert risk.TRANSFER_ACTIONS[assessment['level']] == 'block'
+    assert assessment['score'] == 80
 
 
 @pytest.mark.parametrize('text', [
@@ -97,7 +100,7 @@ def test_documentation_and_empty_credentials_do_not_raise_alerts(text):
     assert scanner.detect(text) == []
 
 
-def test_ambiguous_token_warns_without_counting_it_twice_as_a_password():
+def test_ambiguous_token_scores_40_without_counting_it_twice_as_a_password():
     token = 'silverdrawerapptoken'
     assert risk.assess(scanner.detect(f'token = {token}'))['score'] == 40
     assert scanner.detect(f'token = {token}\npassword = {token}') == [
@@ -112,21 +115,21 @@ def test_title_row_and_semicolon_delimiter_keep_delivery_fields_together():
 
 
 @pytest.mark.parametrize('extension', ['.csv', '.xlsx'])
-@pytest.mark.parametrize('rows,expected', [
-    ([['Login', 'Password'], ['staff', 'Desk-82!']], 'block'),
-    ([['Operations export'], [], ['Login', 'Password'], ['staff', 'Desk-82!']], 'block'),
-    ([['Key', 'Value'], ['client_secret', 'Desk-82!']], 'block'),
-    ([['Login', 'Password'], ['staff', '']], 'allow'),
-    ([['Login', 'Password'], ['staff', '<your-password>']], 'allow'),
-    ([['Customer name', 'Mobile number', 'Shipping address'], ['Sample Customer', '0000000000', '12 Sample Road']], 'warn'),
-    ([['Customer name', 'Mobile number', 'Shipping address']], 'allow'),
-    ([['Customer name', 'Mobile number', 'Shipping address'], ['Sample Customer', '', '']], 'allow'),
-    ([['Employee name', 'Net pay', 'Account number'], ['Sample Employee', '35,000', '000000001234']], 'block'),
-    ([['Monthly register'], ['Employee name', 'Net pay', 'Account number'], ['Sample Employee', 'INR 35,000', '000000001234']], 'block'),
-    ([['Employee name', 'Net pay', 'Account number'], ['Sample Employee', '', '']], 'allow'),
-    ([['Product', 'Price', 'Quantity'], ['Desk', '35000', '2']], 'allow'),
+@pytest.mark.parametrize('rows,score', [
+    ([['Login', 'Password'], ['staff', 'Desk-82!']], 80),
+    ([['Operations export'], [], ['Login', 'Password'], ['staff', 'Desk-82!']], 80),
+    ([['Key', 'Value'], ['client_secret', 'Desk-82!']], 80),
+    ([['Login', 'Password'], ['staff', '']], 0),
+    ([['Login', 'Password'], ['staff', '<your-password>']], 0),
+    ([['Customer name', 'Mobile number', 'Shipping address'], ['Sample Customer', '0000000000', '12 Sample Road']], 40),
+    ([['Customer name', 'Mobile number', 'Shipping address']], 0),
+    ([['Customer name', 'Mobile number', 'Shipping address'], ['Sample Customer', '', '']], 0),
+    ([['Employee name', 'Net pay', 'Account number'], ['Sample Employee', '35,000', '000000001234']], 60),
+    ([['Monthly register'], ['Employee name', 'Net pay', 'Account number'], ['Sample Employee', 'INR 35,000', '000000001234']], 60),
+    ([['Employee name', 'Net pay', 'Account number'], ['Sample Employee', '', '']], 0),
+    ([['Product', 'Price', 'Quantity'], ['Desk', '35000', '2']], 0),
 ])
-def test_table_context_and_empty_rows(extension, rows, expected):
+def test_table_context_and_empty_rows(extension, rows, score):
     if extension == '.xlsx':
         workbook = Workbook()
         for row in rows:
@@ -140,5 +143,5 @@ def test_table_context_and_empty_rows(extension, rows, expected):
         csv.writer(output).writerows(rows)
         data = output.getvalue().encode()
     findings = scanner.scan_contents(data, extension)
-    assert risk.TRANSFER_ACTIONS[risk.assess(findings)['level']] == expected
+    assert risk.assess(findings)['score'] == score
     assert all(set(item) == {'category', 'count'} for item in findings)

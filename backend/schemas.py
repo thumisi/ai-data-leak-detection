@@ -51,6 +51,9 @@ class RiskAssessment(BaseModel):
     reasons: list[RiskReason]
 
 
+ReviewStatus = Literal["confirmed", "false_alarm", "resolved"]
+
+
 class ScanResponse(BaseModel):
     id: int
     file_id: int
@@ -58,6 +61,7 @@ class ScanResponse(BaseModel):
     size_bytes: int
     findings: list[Finding]
     risk: RiskAssessment
+    review_status: ReviewStatus | None = None
 
 
 class ScanHistoryItem(BaseModel):
@@ -93,7 +97,7 @@ class CloudRegistration(CloudLogin):
 
 
 class ReviewUpdate(BaseModel):
-    status: Literal["confirmed", "false_alarm", "resolved"]
+    status: ReviewStatus
     note: str = Field(default="", max_length=500)
 
 
