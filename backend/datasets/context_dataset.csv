@@ -1,0 +1,33 @@
+
+text,label
+"Employee salary details are confidential",1
+"Customer bank account information is private",1
+"Employee personal records must be protected",1
+"Company internal financial report",1
+"User password must not be shared",1
+"Contact our support team for assistance",0
+"Welcome to our company website",0
+"Office working hours are from 9 AM to 5 PM",0
+"Read our public company announcement",0
+"This document contains general information",0
+
+"Private employee salary information must remain protected",1
+"The company payroll database contains confidential records",1
+"Customer credit card information is restricted",1
+"Personal bank account details must not be disclosed",1
+"Employee medical records are private information",1
+"Confidential customer contact records are stored internally",1
+"Do not share the administrator password",1
+"The API secret key must be kept confidential",1
+"Internal financial statements are restricted documents",1
+"Customer personal information must be protected",1
+"Public information is available on our website",0
+"Our office is located in Kochi",0
+"The company announced a new product",0
+"Employees attended the annual celebration",0
+"Our customer support team works every weekday",0
+"The website provides general product information",0
+"The meeting is scheduled for Monday",0
+"Please read the public company announcement",0
+"The software update improves application performance",0
+"Our office working hours are displayed online",0
