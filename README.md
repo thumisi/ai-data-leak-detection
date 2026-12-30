@@ -60,6 +60,25 @@ Open **Admin Sign In** from the regular sign-in page or visit `/admin/login` dir
 
 Local development uses SQLite at `backend/data_leak.db`. For shared accounts and scan storage, see [Supabase setup](SUPABASE.md). The API documentation is available at [port 8011](http://127.0.0.1:8011/docs).
 
+## Train the experimental NLP classifier
+
+The sample dataset contains 30 fictional sentences. Label 1 describes a sensitive topic and label 0 describes general text. The existing splits contain 18 training, 6 validation and 6 test sentences. The web scanner uses its own detection rules.
+
+From the repository root on Windows, use Python 3.13 and a separate environment for CPU training.
+
+```powershell
+python -m venv .venv-nlp
+.\.venv-nlp\Scripts\python.exe -m pip install -r requirements-nlp.txt
+.\.venv-nlp\Scripts\python.exe -m backend.train_context_model
+.\.venv-nlp\Scripts\python.exe -m backend.test_nlp_model
+```
+
+The first run downloads the pinned DistilRoBERTa base model from Hugging Face. Training uses seed 42 and reports validation metrics. The last command reloads the saved classifier and reports precision, recall and F1 on the six held-out sentences. These results check the workflow on a small sample.
+
+The model and tokenizer stay in the ignored folder `artifacts/nlp/context-model/`. For another run, choose a new folder with `--output-dir artifacts/nlp/run2` and pass `--model-dir artifacts/nlp/run2` to the evaluation command. To regenerate the sample splits, run `python -m backend.prepare_context_dataset` in the NLP environment. This rewrites the three CSV files from the sample dataset.
+
+Keep real records and trained weights in private storage outside the repository. Only use fictional examples in the tracked CSV files.
+
 ## Development checks
 
 ```powershell

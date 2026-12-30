@@ -1,38 +1,29 @@
+"""Evaluate a locally trained classifier on the held-out context examples."""
+import argparse
+from pathlib import Path
 
-import torch
-from transformers import AutoTokenizer, AutoModel
 
-MODEL_NAME = "distilroberta-base"
+def main():
+    from transformers import AutoModelForSequenceClassification, AutoTokenizer
+    from backend.train_context_model import MODEL_DIR, evaluate, load_split
 
-print("Checking NLP environment...")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--model-dir", type=Path, default=MODEL_DIR)
+    model_dir = parser.parse_args().model_dir
+    if not (model_dir / "model.safetensors").is_file():
+        parser.error("Run python -m backend.train_context_model first.")
 
-print("PyTorch version:", torch.__version__)
-print("CUDA available:", torch.cuda.is_available())
+    test = load_split("test")
+    for name in ("train", "validation"):
+        if set(test["text"]) & set(load_split(name)["text"]):
+            raise ValueError(f"Test sentences overlap with the {name} split.")
+    tokenizer = AutoTokenizer.from_pretrained(model_dir, local_files_only=True)
+    model = AutoModelForSequenceClassification.from_pretrained(
+        model_dir, local_files_only=True, use_safetensors=True,
+    )
+    print(f"Test results on {len(test)} held-out sentences")
+    print(evaluate(model, tokenizer, test))
 
-print("\nLoading DistilRoBERTa tokenizer...")
 
-tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME)
-
-print("Tokenizer loaded successfully!")
-
-print("\nLoading DistilRoBERTa model...")
-
-model = AutoModel.from_pretrained(MODEL_NAME)
-
-print("Model loaded successfully!")
-
-sentence = "Employee salary details and bank account information are confidential."
-
-inputs = tokenizer(
-    sentence,
-    return_tensors="pt",
-    truncation=True,
-    max_length=256
-)
-
-with torch.no_grad():
-    outputs = model(**inputs)
-
-print("\nNLP model test successful!")
-print("Input sentence:", sentence)
-print("Output shape:", outputs.last_hidden_state.shape)
+if __name__ == "__main__":
+    main()
