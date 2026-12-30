@@ -1,4 +1,3 @@
-
 import pandas as pd
 from pathlib import Path
 from sklearn.model_selection import train_test_split
@@ -21,19 +20,23 @@ if not {"text", "label"}.issubset(df.columns):
 # Remove empty records
 df = df.dropna(subset=["text", "label"]).copy()
 df["text"] = df["text"].astype(str).str.strip()
+df = df[df["text"] != ""].copy()
 
 # Validate labels
-df["label"] = pd.to_numeric(df["label"], errors="raise").astype(int)
+df["label"] = pd.to_numeric(df["label"], errors="raise")
 
-if not set(df["label"].unique()).issubset({0, 1}):
-    raise ValueError("Labels must be 0 or 1.")
+if set(df["label"].unique()) != {0, 1}:
+    raise ValueError("Both labels 0 and 1 are required.")
+df["label"] = df["label"].astype(int)
+if df.groupby("text")["label"].nunique().gt(1).any():
+    raise ValueError("A sentence has conflicting labels.")
 
 # Remove duplicate sentences
 df = df.drop_duplicates(subset=["text"]).reset_index(drop=True)
 
 # Ensure both classes have enough examples
-if df["label"].value_counts().min() < 3:
-    raise ValueError("At least 3 examples per class are required.")
+if df["label"].value_counts().min() < 5:
+    raise ValueError("At least 5 examples per class are required.")
 
 # Split: 60% training, 40% temporary
 train_df, temp_df = train_test_split(
@@ -69,6 +72,6 @@ print("\nValidation label distribution:")
 print(validation_df["label"].value_counts().sort_index())
 
 print("\nTesting label distribution:")
-print(test_df["label"].value_counts().sort_index())Move-Item backend/dataset/context_dataset.csv backend/datasets/
+print(test_df["label"].value_counts().sort_index())
 
 print("\nOutput folder:", OUTPUT_DIR)

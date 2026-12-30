@@ -224,3 +224,14 @@ __marimo__/
 *.db-journal
 *.sqlite3
 tests/artifacts/
+
+# Local NLP training data, model weights and checkpoints
+/.venv-nlp/
+/artifacts/nlp/
+/backend/datasets/private/
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.ckpt
+*.onnx
